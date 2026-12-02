@@ -89,7 +89,9 @@ export async function convertCarve(source, options = {}) {
   const parsed = carve.parseWithDiagnostics(source, { ...parseOptions, ...(includes ? { includes } : {}), positions: true })
   const tree = parsed.document
   const warnings = parsed.diagnostics.map((diagnostic) => warningOf(carve, source, diagnostic, includeRoot))
-  const frontmatter = tree.children.find((child) => child.type === 'frontmatter')
+  // Only a block on line 1 is page frontmatter (C2-B-161, C2-B-233); a later typed block is document metadata (C2-B-232).
+  const first = tree.children[0]
+  const frontmatter = first?.type === 'frontmatter' && first.pos?.startLine === 1 ? first : undefined
 
   if (options.lint) {
     const lint = options.lint === true ? {} : options.lint
