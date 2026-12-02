@@ -207,6 +207,12 @@ test('warns when frontmatter runs to the end of the file', async () => {
   assert.deepEqual(warnings.map((warning) => [warning.rule, warning.line]), [['unclosed-frontmatter', 1]])
 })
 
+test('takes page frontmatter only from line 1, not from a later typed block', async () => {
+  assert.equal(await convertCarve('x\n\n{#m}\n---yaml\nauthor: Ada\n---\n'), 'x\n')
+  assert.match(await convertCarve('---\ntitle: T\n---\n\nx\n\n---yaml\nauthor: Ada\n---\n'), /^---\ntitle: T\n---\n\nx\n$/)
+  assert.match(await convertCarve('{#m}\n---yaml\ntitle: T\n---\n\nx\n'), /^---\ntitle: T\n---\n/)
+})
+
 test('closed frontmatter draws no warning', async () => {
   for (const source of ['---\ntitle: x\n---\n\n# H\n', '---\ntitle: x\n---', '---\r\ntitle: x\r\n---  \r\nbody\r\n', '---\n---\n']) {
     const warnings = []
@@ -218,11 +224,11 @@ test('closed frontmatter draws no warning', async () => {
 test('lint skips hints unless asked', async () => {
   const rules = async (lint) => {
     const warnings = []
-    await convertCarve('# A\n\npara\n\n---\n\nb\n', { lint, onWarnings: (items) => warnings.push(...items) })
+    await convertCarve('# A\n\na /* x */ b\n', { lint, onWarnings: (items) => warnings.push(...items) })
     return warnings.map((warning) => warning.rule)
   }
   assert.deepEqual(await rules(true), [])
-  assert.deepEqual(await rules({ hints: true }), ['thematic-break-spelling'])
+  assert.deepEqual(await rules({ hints: true }), ['comment-shaped-emphasis'])
 })
 
 test('lint runs the opt-in rules it is given', async () => {
