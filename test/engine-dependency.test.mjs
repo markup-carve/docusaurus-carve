@@ -5,9 +5,8 @@ import { test } from 'node:test'
 // A `github:` or `git+` specifier installs fine here and breaks a consumer:
 // npm hands them a spec that needs git and a build step, and nothing else in
 // the suite reads the declared form. It was reintroduced by #8.
-// The next2 line pins the unreleased carve-js 0.2 engine by commit until it is
-// published; the registry form returns with the 0.2 release.
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'))
 
 test('the declared engine is a registry version or an exact 0.2 development pin', () => {
   const spec =
@@ -18,7 +17,11 @@ test('the declared engine is a registry version or an exact 0.2 development pin'
   assert.match(spec, /^(?:[\^~]?\d+\.\d+\.\d+|github:markup-carve\/carve-js#[0-9a-f]{40})$/)
 })
 
-test('the unreleased engine is pinned to one commit, never a moving branch', () => {
-  const spec = manifest.dependencies?.['@markup-carve/carve']
-  assert.match(spec, /^github:markup-carve\/carve-js#[0-9a-f]{40}$/)
+test('the released Carve packages and lockfile use the 0.2.0 registry artifacts', () => {
+  for (const name of ['@markup-carve/carve', '@markup-carve/carve-grammars']) {
+    assert.equal(manifest.dependencies?.[name], '0.2.0')
+    assert.equal(lock.packages[''].dependencies[name], '0.2.0')
+    assert.equal(lock.packages[`node_modules/${name}`].version, '0.2.0')
+    assert.match(lock.packages[`node_modules/${name}`].resolved, /^https:\/\/registry\.npmjs\.org\//)
+  }
 })

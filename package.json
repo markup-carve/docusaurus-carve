@@ -1,6 +1,6 @@
 {
   "name": "@markup-carve/docusaurus-carve",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "description": "Docusaurus docs plugin for authoring pages in Carve markup",
   "license": "MIT",
   "author": "Mark Scherer",
@@ -37,8 +37,8 @@
   },
   "dependencies": {
     "@docusaurus/plugin-content-docs": "^3.10.2",
-    "@markup-carve/carve": "github:markup-carve/carve-js#c09f4250a541ad80d8aff0028860c839b2504006",
-    "@markup-carve/carve-grammars": "github:markup-carve/carve-grammars#39ab02755c327ed21eaf00dbd85abde47859664a",
+    "@markup-carve/carve": "0.2.0",
+    "@markup-carve/carve-grammars": "0.2.0",
     "mdast-util-from-markdown": "^2.0.2",
     "mdast-util-gfm": "^3.1.0",
     "mdast-util-mdx": "^3.0.0",

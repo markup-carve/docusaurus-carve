@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 Runs on the Carve 0.2 engine.
 
 ### Breaking
@@ -19,6 +21,9 @@ Runs on the Carve 0.2 engine.
 ### Improvements
 
 - Pages render the late Carve 0.2 syntax: leaf extension lines (`::youtube[ID]`), glued div names (`:::note`) and snippets (#61).
+
+**Full Changelog**: https://github.com/markup-carve/docusaurus-carve/compare/0.1.6...0.2.0
+
 
 ## [0.1.6] - 2026-11-12
 
