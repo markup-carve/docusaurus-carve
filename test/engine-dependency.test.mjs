@@ -17,11 +17,14 @@ test('the declared engine is a registry version or an exact 0.2 development pin'
   assert.match(spec, /^(?:[\^~]?\d+\.\d+\.\d+|github:markup-carve\/carve-js#[0-9a-f]{40})$/)
 })
 
-test('the released Carve packages and lockfile use the 0.2.0 registry artifacts', () => {
-  for (const name of ['@markup-carve/carve', '@markup-carve/carve-grammars']) {
-    assert.equal(manifest.dependencies?.[name], '0.2.0')
-    assert.equal(lock.packages[''].dependencies[name], '0.2.0')
-    assert.equal(lock.packages[`node_modules/${name}`].version, '0.2.0')
+test('the released Carve packages and lockfile use their registry artifacts', () => {
+  for (const [name, version] of [
+    ['@markup-carve/carve', '0.2.0'],
+    ['@markup-carve/carve-grammars', '0.2.1'],
+  ]) {
+    assert.equal(manifest.dependencies?.[name], version)
+    assert.equal(lock.packages[''].dependencies[name], version)
+    assert.equal(lock.packages[`node_modules/${name}`].version, version)
     assert.match(lock.packages[`node_modules/${name}`].resolved, /^https:\/\/registry\.npmjs\.org\//)
   }
 })
