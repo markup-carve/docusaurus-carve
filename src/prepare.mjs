@@ -87,7 +87,7 @@ export async function convertCarve(source, options = {}) {
     includes = { resolver: fileSystemResolver(includeRoot), file: path.relative(includeRoot, sourcePath).split(path.sep).join('/') }
   }
   const parsed = carve.parseWithDiagnostics(source, { ...parseOptions, ...(includes ? { includes } : {}), positions: true })
-  const tree = parsed.document
+  const tree = parsed.tree
   const warnings = parsed.diagnostics.map((diagnostic) => warningOf(carve, source, diagnostic, includeRoot))
   // Only a block on line 1 is page frontmatter (C2-B-161, C2-B-233); a later typed block is document metadata (C2-B-232).
   const first = tree.children[0]
@@ -195,7 +195,7 @@ async function mixedBody(carve, registry, tree, writeOptions, format, mdx, resul
     const markdown = registry.write('markdown', { ...tree, children: [child] }, writeOptions).output
     let reread
     try {
-      reread = carve.render(importDocument(markdown, { from: 'gfm' }).document, htmlOptions)
+      reread = carve.render(importDocument(markdown, { from: 'gfm' }).tree, htmlOptions)
     } catch {
       reread = undefined
     }

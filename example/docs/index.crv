@@ -19,3 +19,10 @@ A Carve sample, highlighted by the grammar the plugin registers:
 
 Some *strong* and /emphasized/ text.
 ```
+
+== Published engine sample
+
+|= Name |= Value |
+| Engine | 0.2.1 |
+
+The arrows --> and <==> render, while <=> stays literal.
