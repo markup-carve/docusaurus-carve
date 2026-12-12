@@ -8,7 +8,7 @@ Works with the published [Carve 0.2.1](https://github.com/markup-carve/carve-js/
 
 ### Fixes
 
-- Read parsed and imported trees through the engine's `tree` result field. Pages now build with Carve 0.2.1, including mixed Markdown and HTML blocks.
+- Read parsed and imported trees through the engine's `tree` result field. Pages now build with Carve 0.2.1, including mixed Markdown and HTML blocks (#69).
 
 ### Improvements
 
