@@ -8,6 +8,10 @@ const block = html.match(/language-carve[\s\S]*?<\/pre>/)?.[0]
 assert.ok(block, 'no carve code block on the example home page')
 assert.match(block, /class="token title important/, 'the carve fence was not highlighted')
 console.log('e2e: carve fence highlighted')
+assert.match(html, /id="published-engine-sample"/, 'the sample heading has no id')
+assert.match(html, /<table>.*?<th[^>]*>Name<\/th>.*?<th[^>]*>Value<\/th>/, 'the sample table was not rendered')
+assert.match(html, /The arrows → and ⇔ render, while &lt;=&gt; stays literal\./, 'smart arrows or literal text changed')
+console.log('e2e: heading id, table, arrows and literal text rendered')
 
 // htmlBlocks: the div and the figure arrive as HTML, the headings stay in the TOC.
 const mixed = await readFile(new URL('../example/build/mixed/index.html', import.meta.url), 'utf8')
