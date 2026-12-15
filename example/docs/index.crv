@@ -23,6 +23,6 @@ Some *strong* and /emphasized/ text.
 == Published engine sample
 
 |= Name |= Value |
-| Engine | 0.2.1 |
+| Engine | 0.2.2 |
 
 The arrows --> and <==> render, while <=> stays literal.

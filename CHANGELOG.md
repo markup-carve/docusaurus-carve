@@ -2,18 +2,18 @@
 
 ## [Unreleased]
 
-## [0.2.1] - 2026-12-12
+## [0.2.1] - 2026-12-15
 
-Works with the published [Carve 0.2.1](https://github.com/markup-carve/carve-js/releases/tag/0.2.1) engine and [carve-grammars 0.2.2](https://github.com/markup-carve/carve-grammars/releases/tag/v0.2.2).
+Docusaurus Carve is built on Carve 0.2.2 and highlights code with carve-grammars 0.2.5 (#70).
 
 ### Fixes
 
-- Read parsed and imported trees through the engine's `tree` result field. Pages now build with Carve 0.2.1, including mixed Markdown and HTML blocks (#69).
+- Pages build again with the published engine, including pages that mix Markdown and HTML blocks (#69).
 
 ### Improvements
 
-- Use the published 0.2.2 grammar for highlighted Carve code fences, following the earlier grammar pin (#66).
-- The README drops its license section and links to package and CI status (#67, #68).
+- Carve code fences use the updated Prism grammar (#66, #69, #70).
+- The README adds package and CI status badges and drops the separate license section (#67, #68).
 
 **Full Changelog**: https://github.com/markup-carve/docusaurus-carve/compare/0.2.0...0.2.1
 
