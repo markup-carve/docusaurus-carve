@@ -67,11 +67,11 @@ function warningOf(carve, source, diagnostic, includeRoot) {
 
 // A malformed map or value is left for the engine to reject, never dropped here.
 function lintRules(lint) {
-  const given = lint.rules ?? {}
-  const prototype = typeof given === 'object' ? Object.getPrototypeOf(given) : undefined
+  const given = lint.rules === undefined ? {} : lint.rules
+  const prototype = given !== null && typeof given === 'object' ? Object.getPrototypeOf(given) : undefined
   if (prototype !== Object.prototype && prototype !== null) throw new TypeError('docusaurus-carve: lint.rules must be a plain object of rule ids to \'on\' or \'off\'')
-  const rules = { ...given }
-  for (const rule of lint.enabledRules ?? []) if (rules[rule] === undefined || rules[rule] === 'off') rules[rule] = 'on'
+  const rules = Object.assign(Object.create(null), given)
+  for (const rule of lint.enabledRules ?? []) if (!Object.hasOwn(rules, rule) || rules[rule] === 'off') rules[rule] = 'on'
   return rules
 }
 

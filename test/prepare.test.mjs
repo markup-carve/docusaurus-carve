@@ -259,6 +259,9 @@ test('lint takes a rules map that turns rules on and off', async () => {
   await assert.rejects(rules(mixed, { rules: { 'heading-marker-mixed': true } }), /invalid rule heading-marker-mixed/)
   await assert.rejects(rules(mixed, { rules: { 'heading-marker-mixed': true }, enabledRules: ['heading-marker-mixed'] }), /invalid rule heading-marker-mixed/)
   await assert.rejects(rules(mixed, { rules: new Map([['broken-fragment-link', 'off']]) }), /lint\.rules must be a plain object/)
+  await assert.rejects(rules(mixed, { rules: null }), /lint\.rules must be a plain object/)
+  await assert.rejects(rules(mixed, { rules: { 'heading-marker-mixed': undefined }, enabledRules: ['heading-marker-mixed'] }), /invalid rule heading-marker-mixed/)
+  await assert.rejects(rules(mixed, { enabledRules: ['constructor'] }), /invalid rule constructor/)
 })
 
 test('the mdx mirror writes autolinks as links and escapes what MDX would parse', async () => {
