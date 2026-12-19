@@ -86,12 +86,33 @@ findings, such as a link to a fragment no heading defines:
 ```
 
 Hints, advisory findings such as a thematic break not written `***`, are
-skipped. Pass an object instead of `true` to print them, or to turn on lint
-rules that are off by default:
+skipped. Pass an object instead of `true` to print them (`hints: true`), or to
+turn single rules on or off with a `rules` map of rule ids to `'on'` or `'off'`:
 
 ```js
-[carveDocs, { path: 'docs', lint: { hints: true, enabledRules: ['non-descriptive-link-text'] } }]
+[carveDocs, {
+  path: 'docs',
+  lint: {
+    hints: true,
+    rules: {
+      'non-descriptive-link-text': 'on',
+      'heading-marker-mixed': 'on',
+      'broken-fragment-link': 'off',
+    },
+  },
+}]
 ```
+
+Since Carve 0.2.3 the style rules are off by default: `block-opener-overindented`,
+`fence-closer-indented`, `figure-group-single-panel`, `heading-marker-mixed`,
+`list-item-block-overindented`, `plus-attach`, `slash-emphasis-across-lines`
+and `table-column-arity`. Turn on the ones a site wants in `rules`. A rule
+turned on there is printed even when the engine grades its findings as hints,
+without `hints: true`. An unknown rule id or a value other than `'on'` and
+`'off'` stops the build with the engine's `invalid rule` error.
+
+The older `enabledRules: ['non-descriptive-link-text']` list still works; a rule
+it names is on even when `rules` turns it off.
 
 A loss or lint finding in an included file names that file, not the page that
 includes it.
