@@ -20,7 +20,7 @@ test('the declared engine is a registry version or an exact 0.2 development pin'
 test('the released Carve packages and lockfile use their registry artifacts', () => {
   for (const [name, version] of [
     ['@markup-carve/carve', '0.2.3'],
-    ['@markup-carve/carve-grammars', '0.2.8'],
+    ['@markup-carve/carve-grammars', '0.2.9'],
   ]) {
     assert.equal(manifest.dependencies?.[name], version)
     assert.equal(lock.packages[''].dependencies[name], version)
