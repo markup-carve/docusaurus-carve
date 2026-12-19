@@ -37,8 +37,8 @@
   },
   "dependencies": {
     "@docusaurus/plugin-content-docs": "^3.10.2",
-    "@markup-carve/carve": "0.2.2",
-    "@markup-carve/carve-grammars": "0.2.5",
+    "@markup-carve/carve": "0.2.3",
+    "@markup-carve/carve-grammars": "0.2.8",
     "mdast-util-from-markdown": "^2.0.2",
     "mdast-util-gfm": "^3.1.0",
     "mdast-util-mdx": "^3.0.0",
