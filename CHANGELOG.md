@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-19
+
+Docusaurus Carve is built on Carve 0.2.3 and carve-grammars 0.2.8 (#71).
+
+### Improvements
+
+- `lint.rules` turns single lint rules on or off by id (`'on'` or `'off'`). Carve 0.2.3 turns eight style rules off by default, so `lint: true` prints fewer findings; `rules` turns them back on. A rule turned on is printed even when its findings are hints. `enabledRules` keeps working (#72).
+
+**Full Changelog**: https://github.com/markup-carve/docusaurus-carve/compare/0.2.1...0.2.2
+
 ## [0.2.1] - 2026-12-15
 
 Docusaurus Carve is built on Carve 0.2.2 and highlights code with carve-grammars 0.2.5 (#70).
