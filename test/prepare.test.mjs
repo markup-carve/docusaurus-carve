@@ -257,6 +257,8 @@ test('lint takes a rules map that turns rules on and off', async () => {
   // The old list still works and wins over the map.
   assert.deepEqual(await rules(mixed, { rules: { 'heading-marker-mixed': 'off' }, enabledRules: ['heading-marker-mixed'] }), [...defaults, 'heading-marker-mixed'].sort())
   await assert.rejects(rules(mixed, { rules: { 'heading-marker-mixed': true } }), /invalid rule heading-marker-mixed/)
+  await assert.rejects(rules(mixed, { rules: { 'heading-marker-mixed': true }, enabledRules: ['heading-marker-mixed'] }), /invalid rule heading-marker-mixed/)
+  await assert.rejects(rules(mixed, { rules: new Map([['broken-fragment-link', 'off']]) }), /lint\.rules must be a plain object/)
 })
 
 test('the mdx mirror writes autolinks as links and escapes what MDX would parse', async () => {

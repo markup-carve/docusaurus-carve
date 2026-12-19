@@ -65,6 +65,16 @@ function warningOf(carve, source, diagnostic, includeRoot) {
   return { message: diagnostic.message, rule: diagnostic.code, severity: diagnostic.severity, ...at, ...(file ? { file } : {}) }
 }
 
+// A malformed map or value is left for the engine to reject, never dropped here.
+function lintRules(lint) {
+  const given = lint.rules ?? {}
+  const prototype = typeof given === 'object' ? Object.getPrototypeOf(given) : undefined
+  if (prototype !== Object.prototype && prototype !== null) throw new TypeError('docusaurus-carve: lint.rules must be a plain object of rule ids to \'on\' or \'off\'')
+  const rules = { ...given }
+  for (const rule of lint.enabledRules ?? []) if (rules[rule] === undefined || rules[rule] === 'off') rules[rule] = 'on'
+  return rules
+}
+
 function rangeKey(diagnostic) {
   return `${diagnostic.file ?? ''}\0${diagnostic.range?.startOffset}\0${diagnostic.range?.endOffset}`
 }
@@ -96,8 +106,7 @@ export async function convertCarve(source, options = {}) {
   if (options.lint) {
     const lint = options.lint === true ? {} : options.lint
     const reported = new Set(warnings.map((warning) => `${warning.rule}\0${warning.message}`))
-    const rules = { ...lint.rules }
-    for (const rule of lint.enabledRules ?? []) rules[rule] = 'on'
+    const rules = lintRules(lint)
     const findings = carve.lint(source, { ...(includes ? { includes } : {}), extensions: parseOptions.extensions, rules })
     for (const finding of findings) {
       // A rule the site turned on reports even when the engine grades it a hint.
