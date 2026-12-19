@@ -4,10 +4,11 @@
 
 ## [0.2.2] - 2026-12-19
 
-Docusaurus Carve is built on Carve 0.2.3 and carve-grammars 0.2.8 (#71).
+Docusaurus Carve is built on Carve 0.2.3 and carve-grammars 0.2.9 (#71, #74).
 
 ### Improvements
 
+- Prism highlighting uses carve-grammars 0.2.9, which colors fence and div attribute blocks and follows Carve 0.2.3 (#74).
 - `lint.rules` turns single lint rules on or off by id (`'on'` or `'off'`). Carve 0.2.3 turns eight style rules off by default, so `lint: true` prints fewer findings; `rules` turns them back on. A rule turned on is printed even when its findings are hints. `enabledRules` keeps working (#72).
 
 **Full Changelog**: https://github.com/markup-carve/docusaurus-carve/compare/0.2.1...0.2.2
