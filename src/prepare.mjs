@@ -96,10 +96,12 @@ export async function convertCarve(source, options = {}) {
   if (options.lint) {
     const lint = options.lint === true ? {} : options.lint
     const reported = new Set(warnings.map((warning) => `${warning.rule}\0${warning.message}`))
-    const rules = Object.fromEntries((lint.enabledRules ?? []).map((rule) => [rule, 'on']))
+    const rules = { ...lint.rules }
+    for (const rule of lint.enabledRules ?? []) rules[rule] = 'on'
     const findings = carve.lint(source, { ...(includes ? { includes } : {}), extensions: parseOptions.extensions, rules })
     for (const finding of findings) {
-      if (finding.severity === 'hint' && !lint.hints) continue
+      // A rule the site turned on reports even when the engine grades it a hint.
+      if (finding.severity === 'hint' && !lint.hints && rules[finding.code] !== 'on') continue
       const warning = warningOf(carve, source, finding, includeRoot)
       if (!reported.has(`${warning.rule}\0${warning.message}`)) warnings.push(warning)
     }

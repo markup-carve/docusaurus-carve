@@ -241,6 +241,24 @@ test('lint runs the opt-in rules it is given', async () => {
   assert.deepEqual(await rules({ enabledRules: ['non-descriptive-link-text'] }), ['non-descriptive-link-text'])
 })
 
+test('lint takes a rules map that turns rules on and off', async () => {
+  const rules = async (source, lint) => {
+    const warnings = []
+    await convertCarve(source, { lint, onWarnings: (items) => warnings.push(...items) })
+    return warnings.map((warning) => warning.rule).sort()
+  }
+  const mixed = '= A\n\n## B\n\nSee [here](#nowhere).\n'
+  const defaults = await rules(mixed, true)
+  assert.ok(defaults.length > 0 && !defaults.includes('heading-marker-mixed'), JSON.stringify(defaults))
+  // heading-marker-mixed is a hint that 0.2.3 turns off; turning it on reports it without `hints`.
+  assert.deepEqual(await rules(mixed, { rules: { 'heading-marker-mixed': 'on' } }), [...defaults, 'heading-marker-mixed'].sort())
+  const [first] = defaults
+  assert.deepEqual(await rules(mixed, { rules: { [first]: 'off' } }), defaults.filter((rule) => rule !== first))
+  // The old list still works and wins over the map.
+  assert.deepEqual(await rules(mixed, { rules: { 'heading-marker-mixed': 'off' }, enabledRules: ['heading-marker-mixed'] }), [...defaults, 'heading-marker-mixed'].sort())
+  await assert.rejects(rules(mixed, { rules: { 'heading-marker-mixed': true } }), /invalid rule heading-marker-mixed/)
+})
+
 test('the mdx mirror writes autolinks as links and escapes what MDX would parse', async () => {
   assert.equal(await convertCarve('See <https://example.com> and <hello@example.com>.\n'), 'See [https://example.com](https://example.com) and [hello@example.com](mailto:hello@example.com).\n')
   assert.equal(await convertCarve('A literal \\{brace\\} and \\<b> tag.\n'), 'A literal \\{brace} and \\<b> tag.\n')
