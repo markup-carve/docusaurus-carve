@@ -182,6 +182,7 @@ export async function convertCarve(source, options = {}) {
     options.onWarnings?.(warnings.map((warning) => ({ ...warning, file: warning.file ?? sourcePath })))
     throw new MarkdownWriterUnavailableError()
   }
+  if (includes) options.onIncludes?.(carve.includeDependencies(tree).flatMap(({ file }) => file === undefined ? [] : [path.resolve(includeRoot, file)]))
   // The frontmatter is written once, normalized, below.
   const children = tree.children.filter((child) => child.type !== 'frontmatter')
   const bodyTree = { ...tree, children: options.rewriteTarget ? rewriteTargets(children, options.rewriteTarget) : children }
@@ -518,6 +519,7 @@ export async function prepareDocs(sourceDir, outputDir, options = {}) {
   /** Each mirror page and its Carve source, both relative to the docs. */
   const pages = new Map()
   const warnings = []
+  const includes = new Set()
   for (const file of carveFiles) {
     const markdownFile = file.slice(0, -4) + '.md'
     if (files.includes(markdownFile)) {
@@ -531,10 +533,11 @@ export async function prepareDocs(sourceDir, outputDir, options = {}) {
       includeRoot: options.includeRoot ?? source,
       rewriteTarget: targetRewriter({ source, file: sourceFile, outputFile: markdownFile, carveFiles: carveSources }),
       onWarnings(items) { warnings.push(...items) },
+      onIncludes(items) { items.forEach((item) => includes.add(item)) },
     })
     await writeFile(markdownFile, converted)
     await rm(file)
     pages.set(posixPath(path.relative(output, markdownFile)), posixPath(relative))
   }
-  return { source, output, converted: carveFiles.length, warnings, pages }
+  return { source, output, converted: carveFiles.length, warnings, pages, includes: [...includes] }
 }

@@ -90,8 +90,11 @@ export default async function docusaurusCarve(context, options = {}) {
       : params)
   }
 
+  let includes = []
+  let loaded = false
   const prepare = async () => {
     const result = await prepareDocs(sourcePath, mirrorPath, { carveOptions, ...includeOptions })
+    includes = result.includes
     for (const warning of result.warnings) console.warn(`docusaurus-carve: ${formatWarning(warning, context.siteDir)}`)
     pages = result.pages
     if (include && exclude) await applyCarvePatterns({ include, exclude }, sourcePath, mirrorPath, pages)
@@ -104,28 +107,45 @@ export default async function docusaurusCarve(context, options = {}) {
   const originalLoadContent = docsPlugin.loadContent?.bind(docsPlugin)
   const originalWatchPaths = docsPlugin.getPathsToWatch?.bind(docsPlugin)
 
+  const load = async () => {
+    await prepare()
+    loaded = true
+    const content = await originalLoadContent?.()
+    if (typeof editUrl === 'string') {
+      const mirrorUrl = `${normalizeUrl([editUrl, mirrorDir])}/`
+      for (const doc of content?.loadedVersions.flatMap((version) => version.docs) ?? []) {
+        if (!doc.editUrl?.startsWith(mirrorUrl)) continue
+        const page = doc.editUrl.slice(mirrorUrl.length)
+        doc.editUrl = normalizeUrl([editUrl, sourceDir, pages.get(page) ?? page])
+      }
+    }
+    return content
+  }
+  let current = Promise.resolve()
+  let next
+
   return {
     ...docsPlugin,
-    async loadContent() {
-      await prepare()
-      const content = await originalLoadContent?.()
-      if (typeof editUrl === 'string') {
-        const mirrorUrl = `${normalizeUrl([editUrl, mirrorDir])}/`
-        for (const doc of content?.loadedVersions.flatMap((version) => version.docs) ?? []) {
-          if (!doc.editUrl?.startsWith(mirrorUrl)) continue
-          const page = doc.editUrl.slice(mirrorUrl.length)
-          doc.editUrl = normalizeUrl([editUrl, sourceDir, pages.get(page) ?? page])
-        }
-      }
-      return content
+    loadContent() {
+      // The dev server starts a load for every changed file, and two at once would write the same mirror. So one
+      // load runs at a time, and the changes that come in meanwhile share the next one.
+      next ??= current.catch(() => {}).then(() => {
+        next = undefined
+        return load()
+      })
+      current = next
+      return next
     },
     getClientModules() {
       const own = options.prism === false ? [] : [prismClientModule]
       return [...(docsPlugin.getClientModules?.() ?? []), ...own]
     },
     getPathsToWatch() {
-      const own = path.join(sourcePath, '**', '*.{crv,md,mdx,json,yml,yaml}')
-      return [own, ...(originalWatchPaths?.() ?? [])]
+      const outside = (directory) => (file) => !path.resolve(context.siteDir, file).startsWith(directory + path.sep)
+      const others = (originalWatchPaths?.() ?? []).filter(outside(mirrorPath))
+      // `write-heading-ids` rewrites these files and `write-translations` parses them, both before any content is loaded.
+      if (!loaded) return [path.join(sourcePath, '**', '*.{crv,md,mdx,json,yml,yaml}'), ...others]
+      return [path.join(sourcePath, '**', '*'), ...includes.filter(outside(sourcePath)), ...others]
     },
   }
 }
