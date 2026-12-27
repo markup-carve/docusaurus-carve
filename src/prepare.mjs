@@ -79,8 +79,17 @@ function rangeKey(diagnostic) {
   return `${diagnostic.file ?? ''}\0${diagnostic.range?.startOffset}\0${diagnostic.range?.endOffset}`
 }
 
+/** Docusaurus reads a signed `-.5` and an overflowing `1e400` as strings, where the `yaml` package reads numbers. */
+function keepHostString(_, node) {
+  if (typeof node.value !== 'number' || node.tag) return
+  if (/^[-+]\.\d/.test(node.source) || (Math.abs(node.value) === Infinity && /\d[.e]/i.test(node.source))) node.value = node.source
+}
+
+/** Makes the `yaml` package quote strings such as `-0o12`, which Docusaurus reads as octal numbers. */
+const HOST_OCTAL = { tag: 'tag:yaml.org,2002:int', default: true, test: /^[-+]?0o[0-7]+$/, resolve: Number }
+
 export async function convertCarve(source, options = {}) {
-  const [carve, { fileSystemResolver }, { parse: parseToml }, { parse: parseYaml, parseDocument: parseYamlDocument, stringify: stringifyYaml }] = await Promise.all([
+  const [carve, { fileSystemResolver }, { parse: parseToml }, { parse: parseYaml, parseDocument: parseYamlDocument, visit: visitYaml, stringify: stringifyYaml }] = await Promise.all([
     import('@markup-carve/carve'), import('@markup-carve/carve/node'), import('smol-toml'), import('yaml'),
   ])
   const { parseOptions, htmlOptions, markdownOptions } = splitOptions(options.carveOptions ?? {})
@@ -124,7 +133,10 @@ export async function convertCarve(source, options = {}) {
     if (frontmatterFormat === 'yaml') {
       const parsedYaml = parseYamlDocument(content)
       data = parsedYaml.contents === null ? {} : parseYaml(content)
-      if (parsedYaml.contents !== null) yamlDocument = parsedYaml
+      if (parsedYaml.contents !== null) {
+        visitYaml(parsedYaml, { Scalar: keepHostString })
+        yamlDocument = parsedYaml
+      }
     }
     else if (frontmatterFormat === 'toml') data = parseToml(content)
     else if (frontmatterFormat === 'json') data = content.trim() === '' ? {} : JSON.parse(content)
@@ -185,7 +197,7 @@ export async function convertCarve(source, options = {}) {
   if (!data) return body
   // A YAML document keeps the author's quotes, so the host reads the types it was given.
   // In converted data, strings the host would read as a date or a number are quoted.
-  const yaml = yamlDocument?.toString() ?? stringifyYaml(data, { version: '1.1', customTags: ['intOct'] })
+  const yaml = yamlDocument?.toString() ?? stringifyYaml(data, { version: '1.1', customTags: [HOST_OCTAL] })
   return `---\n${yaml.replace(/\n$/, '')}\n---\n\n${body}`
 }
 
