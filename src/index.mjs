@@ -30,13 +30,11 @@ function fileMatcher(cwd, extension) {
 }
 
 /**
- * Applies the site's `include` and `exclude` to Carve sources under both their `.crv` name and their
- * mirror name. A page they leave out but the docs plugin would publish leaves the mirror; other
- * partials stay there for imports. The return value is `include` plus the mirror path of every
- * selected page it does not match.
+ * Removes the pages from the mirror that `include` or `exclude` leave out under their `.crv` name.
+ * Extending the options instead would also change the older versions, which share them. Partials the
+ * docs plugin does not publish stay for imports.
  */
-async function selectPages({ include, exclude }, sourcePath, mirrorPath, pages) {
-  const literal = (file) => file.replace(/[\\^$*+?()[\]{}!|@]/g, (character) => `\\${character}`)
+async function removeExcludedPages({ include, exclude }, sourcePath, mirrorPath, pages) {
   const names = [fileMatcher(sourcePath, '.crv'), fileMatcher(mirrorPath, '.md')]
   const steps = await Promise.all([...new Set(include)].map(async (pattern) => {
     const negated = pattern.startsWith('!')
@@ -44,17 +42,14 @@ async function selectPages({ include, exclude }, sourcePath, mirrorPath, pages) 
     return { negated, source, page }
   }))
   const excluded = await names[0].ignored(exclude)
-  const published = new Set((await Globby(include, { cwd: mirrorPath, ignore: exclude })).map((file) => path.posix.normalize(file)))
-  const named = []
-  for (const [page, source] of pages) {
+  const published = (await Globby(include, { cwd: mirrorPath, ignore: exclude })).map((file) => path.posix.normalize(file))
+  for (const page of published) {
+    const source = pages.get(page)
+    if (!source) continue
     // As in a glob list, the last pattern that matches decides.
     const last = steps.findLast((step) => step.source.has(source) || step.page.has(page))
-    const selected = last && !last.negated && !excluded.has(source)
-    // Naming a page the host already finds as `./page.md` would load it twice.
-    if (selected && !published.has(page)) named.push(literal(page))
-    else if (!selected && published.has(page)) await rm(path.join(mirrorPath, page))
+    if (excluded.has(source) || last?.negated) await rm(path.join(mirrorPath, page))
   }
-  return [...include, ...named]
 }
 
 /**
@@ -97,8 +92,7 @@ export default async function docusaurusCarve(context, options = {}) {
     const result = await prepareDocs(sourcePath, mirrorPath, { carveOptions, ...includeOptions })
     for (const warning of result.warnings) console.warn(`docusaurus-carve: ${formatWarning(warning, context.siteDir)}`)
     pages = result.pages
-    // The docs plugin reads this object on every load.
-    if (include && exclude) docsOptions.include = await selectPages({ include, exclude }, sourcePath, mirrorPath, pages)
+    if (include && exclude) await removeExcludedPages({ include, exclude }, sourcePath, mirrorPath, pages)
   }
   await prepare()
   const contentDocs = typeof contentDocsModule.default === 'function'

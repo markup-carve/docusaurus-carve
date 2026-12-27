@@ -36,9 +36,10 @@ relative stem are rejected because Docusaurus would assign both the same ID.
 
 Paths in the configuration and in `.crv` pages are those of the source files:
 
-- `include` and `exclude` patterns match a Carve page under its `.crv` name.
-  They also match it as `.md`, so the default patterns apply to it. A page
-  excluded under its `.crv` name is left out of the mirror.
+- An `exclude` pattern, or a `!` pattern in `include`, may name a Carve page as
+  `.crv` or `.md`. A page excluded as `.crv` is left out of the mirror.
+- To publish a Carve page, `include` has to match it as `.md`, as the default
+  patterns do.
 - A link from one `.crv` page to another may end in `.crv` or `.md`.
 - An image or linked file outside the docs directory is found relative to the
   page. Ordinary `.md` and `.mdx` pages are copied unchanged; from them, reach
