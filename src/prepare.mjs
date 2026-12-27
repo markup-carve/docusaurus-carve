@@ -92,7 +92,8 @@ function warningReader(source, includeRoot) {
     if (!finders.has(file)) {
       let finder
       try {
-        finder = positionFinder(file === undefined ? source : readFileSync(file, 'utf8'))
+        // The engine counts an included file without its byte order mark.
+        finder = positionFinder(file === undefined ? source : readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
       } catch {
         finder = () => ({})
       }
