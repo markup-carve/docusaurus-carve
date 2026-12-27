@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { posixPath } from '@docusaurus/utils'
 
 /** Options a Carve 0.2 parse reads; every other carveOptions key, and `extensions`, goes to the writers. */
 const PARSE_OPTIONS = new Set(['extensions', 'headingIds'])
@@ -145,7 +146,8 @@ export async function convertCarve(source, options = {}) {
     throw new MarkdownWriterUnavailableError()
   }
   // The frontmatter is written once, normalized, below.
-  const bodyTree = { ...tree, children: tree.children.filter((child) => child.type !== 'frontmatter') }
+  const children = tree.children.filter((child) => child.type !== 'frontmatter')
+  const bodyTree = { ...tree, children: options.rewriteTarget ? rewriteTargets(children, options.rewriteTarget) : children }
   const results = []
   // Docusaurus reads `mdx.format` before the site's format; the mirror is .md, which `detect` reads as CommonMark.
   const pageFormat = data?.mdx?.format
@@ -354,6 +356,63 @@ export function embedHtml(html, format) {
   return `<div class="carve-html">${html.replace(/\n/g, '&#10;')}</div>`
 }
 
+/** A copy of `node` with every link and image destination passed through `rewrite`. */
+function rewriteTargets(node, rewrite) {
+  if (Array.isArray(node)) return node.map((item) => rewriteTargets(item, rewrite))
+  if (!node || typeof node !== 'object') return node
+  const copy = {}
+  for (const [key, value] of Object.entries(node)) copy[key] = key === 'pos' || key === 'attrs' ? value : rewriteTargets(value, rewrite)
+  if ((node.type === 'link' || node.type === 'link_reference_definition') && typeof node.href === 'string') copy.href = rewrite(node.href, node.type)
+  if (node.type === 'image' && typeof node.src === 'string') copy.src = rewrite(node.src, node.type)
+  return copy
+}
+
+/**
+ * Maps a destination written in the page `file` to one that works from its mirror `outputFile`:
+ * a `.crv` page becomes its `.md` mirror, and a file outside the docs is reached from there.
+ */
+function targetRewriter({ source, file, outputFile, carveFiles }) {
+  const directory = path.dirname(file)
+  return (target, type) => {
+    const [, pathname, suffix] = /^([^?#]*)([^]*)$/.exec(target)
+    if (!pathname || ABSOLUTE.test(target)) return target
+    let decoded
+    try {
+      decoded = decodeURIComponent(pathname)
+    } catch {
+      return target
+    }
+    const encode = (from, to) => path.relative(from, to).split(path.sep).map(encodeURIComponent).join('/')
+    const mirrored = (from, page) => `${encode(from, page).slice(0, -4)}.md${suffix}`
+    if (decoded.endsWith('/')) return target
+    const rooted = path.join(source, decoded)
+    if (decoded.startsWith('/')) return carveFiles.has(rooted) ? `/${mirrored(source, rooted)}` : target
+    const resolved = path.join(directory, decoded)
+    // Docusaurus also looks up a bare path from the docs root, so an explicit one must stay explicit.
+    const explicit = /^\.\.?\//.test(decoded)
+    const local = (link) => explicit && !link.startsWith('../') ? `./${link}` : link
+    if (carveFiles.has(resolved)) return local(mirrored(directory, resolved))
+    if (!explicit && carveFiles.has(rooted)) return `/${mirrored(source, rooted)}`
+    const markdown = /\.mdx?$/i.test(decoded)
+    // Docusaurus takes other links for a file only with an extension that is not .html; an image is always one.
+    if (type !== 'image' && !markdown && (!path.extname(decoded) || decoded.endsWith('.html'))) return target
+    if (!isFile(resolved)) return target
+    if (!path.relative(source, resolved).startsWith(`..${path.sep}`)) {
+      // A path that leaves the docs and comes back names a directory the mirror does not have.
+      return path.relative(directory, resolved) === path.normalize(decoded) ? target : local(encode(directory, resolved)) + suffix
+    }
+    return markdown ? target : encode(path.dirname(outputFile), resolved) + suffix
+  }
+}
+
+function isFile(file) {
+  try {
+    return statSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+
 async function walk(directory) {
   const entries = await readdir(directory, { withFileTypes: true })
   return (await Promise.all(entries.map(async (entry) => {
@@ -381,6 +440,9 @@ export async function prepareDocs(sourceDir, outputDir, options = {}) {
 
   const files = await walk(output)
   const carveFiles = files.filter((file) => file.endsWith('.crv'))
+  const carveSources = new Set(carveFiles.map((file) => path.join(source, path.relative(output, file))))
+  /** Each mirror page and its Carve source, both relative to the docs. */
+  const pages = new Map()
   const warnings = []
   for (const file of carveFiles) {
     const markdownFile = file.slice(0, -4) + '.md'
@@ -393,10 +455,12 @@ export async function prepareDocs(sourceDir, outputDir, options = {}) {
       ...options,
       sourcePath: sourceFile,
       includeRoot: options.includeRoot ?? source,
+      rewriteTarget: targetRewriter({ source, file: sourceFile, outputFile: markdownFile, carveFiles: carveSources }),
       onWarnings(items) { warnings.push(...items) },
     })
     await writeFile(markdownFile, converted)
     await rm(file)
+    pages.set(posixPath(path.relative(output, markdownFile)), posixPath(relative))
   }
-  return { source, output, converted: carveFiles.length, warnings }
+  return { source, output, converted: carveFiles.length, warnings, pages }
 }
