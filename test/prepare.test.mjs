@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
+import fs from 'node:fs'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -451,4 +452,31 @@ test('htmlBlocks links to a heading with the id Docusaurus gives it', async () =
   assert.deepEqual(await links('= A\n\n{.box}\n:::\n== Inner Head\n\n[x](#Inner-Head)\n:::\n\n== Inner Head\n'), ['#Inner-Head'])
   const mdx = await convertCarve('= A\n\n== Hello\n\n{.note}\n[Bad](#Hello)\n', { htmlBlocks: true })
   assert.match(mdx, /<a href=\\"#hello\\">Bad<\/a>/)
+})
+
+test('counts positions as the engine does', async () => {
+  const { positionOf } = await import('@markup-carve/carve')
+  const link = '[x](#missing)'
+  for (const text of [`\uFEFF${link}\n`, `= A\n\n😀 ${link}\r\n\r\nä ${link} ${link}\n\n`, `= A\r\r€😀 ${link}\r\r`, `${'é😀 '.repeat(300)}${link} `.repeat(3)]) {
+    const expected = [...text.matchAll(/\[x\]/g)].map((match) => positionOf(text, Buffer.byteLength(text.slice(0, match.index))))
+    let warnings = []
+    await convertCarve(text, { lint: true, onWarnings: (items) => { warnings = items } })
+    assert.deepEqual(warnings.map(({ line, column }) => ({ line, column })), expected)
+  }
+})
+
+test('reads an included file once to place its warnings', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'docusaurus-carve-positions-'))
+  await writeFile(path.join(root, 'part.crv'), '[x](#missing)\n\n'.repeat(20))
+  const count = async (source) => {
+    const read = t.mock.method(fs, 'readFileSync')
+    syncBuiltinESMExports()
+    let warnings = []
+    await convertCarve(source, { lint: true, sourcePath: path.join(root, 'page.crv'), onWarnings: (items) => { warnings = items } })
+    const calls = read.mock.calls.filter((call) => String(call.arguments[0]).endsWith('part.crv')).length
+    read.mock.restore()
+    syncBuiltinESMExports()
+    return { calls, warnings: warnings.length }
+  }
+  assert.deepEqual(await count('= A\n\n{{ part.crv }}\n'), { calls: 1, warnings: 20 })
 })

@@ -46,29 +46,65 @@ function splitOptions(carveOptions) {
   }
 }
 
-/** Line and column of a diagnostic's byte range, counted in the file it names, or in `source`. */
-function locate(carve, source, diagnostic, file) {
-  if (!diagnostic.range) return {}
-  let text = source
-  if (diagnostic.file !== undefined) {
-    try {
-      text = readFileSync(file, 'utf8')
-    } catch {
-      return {}
-    }
+/** Bytes between two entries of a file's list of character counts. */
+const COUNT_STEP = 256
+
+/**
+ * Finds the line and column of byte offsets in `text` as the engine's `positionOf` does, which reads the
+ * text from the start on every call.
+ */
+function positionFinder(text) {
+  const bytes = Buffer.from(text, 'utf8')
+  // A byte order mark takes no column.
+  const lineStarts = [text.startsWith('\uFEFF') ? 3 : 0]
+  const counts = []
+  let characters = 0
+  for (let at = 0; at < bytes.length; at++) {
+    if (at % COUNT_STEP === 0) counts.push(characters)
+    const byte = bytes[at]
+    if ((byte & 0xc0) !== 0x80) characters++
+    if (byte === 0x0a) lineStarts.push(at + 1)
   }
-  const offset = carve.stringOffsetOfByte(text, diagnostic.range.startOffset)
-  source = text
-  const before = source.slice(0, offset)
-  const line = before.split(/\r\n|\r|\n/).length
-  const column = offset - Math.max(before.lastIndexOf('\n'), before.lastIndexOf('\r')) 
-  return { line, column }
+  counts.push(characters)
+  const charactersBefore = (offset) => {
+    const step = Math.floor(offset / COUNT_STEP)
+    let count = counts[step]
+    for (let at = step * COUNT_STEP; at < offset; at++) if ((bytes[at] & 0xc0) !== 0x80) count++
+    return count
+  }
+  return (startOffset) => {
+    const offset = Math.max(lineStarts[0], Math.min(startOffset, bytes.length))
+    let line = 0
+    let end = lineStarts.length
+    while (end - line > 1) {
+      const middle = (line + end) >> 1
+      if (lineStarts[middle] <= offset) line = middle
+      else end = middle
+    }
+    return { line: line + 1, column: charactersBefore(offset) - charactersBefore(lineStarts[line]) + 1 }
+  }
 }
 
-function warningOf(carve, source, diagnostic, includeRoot) {
-  const file = diagnostic.file === undefined ? undefined : includeRoot ? path.resolve(includeRoot, diagnostic.file) : diagnostic.file
-  const at = locate(carve, source, diagnostic, file)
-  return { message: diagnostic.message, rule: diagnostic.code, severity: diagnostic.severity, ...at, ...(file ? { file } : {}) }
+/** Turns the engine's diagnostics for a page into warnings, reading the page and each included file once. */
+function warningReader(source, includeRoot) {
+  const finders = new Map()
+  const finderOf = (file) => {
+    if (!finders.has(file)) {
+      let finder
+      try {
+        finder = positionFinder(file === undefined ? source : readFileSync(file, 'utf8'))
+      } catch {
+        finder = () => ({})
+      }
+      finders.set(file, finder)
+    }
+    return finders.get(file)
+  }
+  return (diagnostic) => {
+    const file = diagnostic.file === undefined ? undefined : includeRoot ? path.resolve(includeRoot, diagnostic.file) : diagnostic.file
+    const at = diagnostic.range ? finderOf(file)(diagnostic.range.startOffset) : {}
+    return { message: diagnostic.message, rule: diagnostic.code, severity: diagnostic.severity, ...at, ...(file ? { file } : {}) }
+  }
 }
 
 // A malformed map or value is left for the engine to reject, never dropped here.
@@ -104,7 +140,8 @@ export async function convertCarve(source, options = {}) {
   }
   const parsed = carve.parseWithDiagnostics(source, { ...parseOptions, ...(includes ? { includes } : {}), positions: true })
   const tree = parsed.tree
-  const warnings = parsed.diagnostics.map((diagnostic) => warningOf(carve, source, diagnostic, includeRoot))
+  const warningOf = warningReader(source, includeRoot)
+  const warnings = parsed.diagnostics.map((diagnostic) => warningOf(diagnostic))
   // Only a block on line 1 is page frontmatter (C2-B-161, C2-B-233); a later typed block is document metadata (C2-B-232).
   const first = tree.children[0]
   const frontmatter = first?.type === 'frontmatter' && first.pos?.startLine === 1 ? first : undefined
@@ -117,7 +154,7 @@ export async function convertCarve(source, options = {}) {
     for (const finding of findings) {
       // A rule the site turned on reports even when the engine grades it a hint.
       if (finding.severity === 'hint' && !lint.hints && rules[finding.code] !== 'on') continue
-      const warning = warningOf(carve, source, finding, includeRoot)
+      const warning = warningOf(finding)
       if (!reported.has(`${warning.rule}\0${warning.message}`)) warnings.push(warning)
     }
   }
@@ -167,7 +204,7 @@ export async function convertCarve(source, options = {}) {
   for (const result of results) {
     for (const diagnostic of result.diagnostics) {
       if (diagnostic.code === 'include-unresolved' && includeFailures.has(rangeKey(diagnostic))) continue
-      warnings.push(warningOf(carve, source, diagnostic, includeRoot))
+      warnings.push(warningOf(diagnostic))
     }
   }
   if (parsed.suppressedDiagnostics) warnings.push({ message: `${parsed.suppressedDiagnostics} more include diagnostics were not reported` })
