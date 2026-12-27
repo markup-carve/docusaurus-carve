@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -22,7 +22,7 @@ async function loadDocs(files, options = {}) {
   const plugin = await docusaurusCarve(context, validateOptions({ validate: normalizePluginOptions, options }))
   const { loadedVersions } = await plugin.loadContent()
   const mirror = path.join(context.generatedFilesDir, 'docusaurus-carve', 'default')
-  return { siteDir, mirror, versions: loadedVersions, docs: loadedVersions[0].docs.sort((a, b) => a.id.localeCompare(b.id)) }
+  return { siteDir, mirror, plugin, versions: loadedVersions, docs: loadedVersions[0].docs.sort((a, b) => a.id.localeCompare(b.id)) }
 }
 
 const ids = ({ docs }) => docs.map((doc) => doc.id)
@@ -50,6 +50,42 @@ test('excluding a Carve page keeps a page of that name in an older version', asy
     'docs/public.crv': '= Public\n',
   }, { exclude: ['**/private.crv'] })
   assert.deepEqual(versions.map((version) => [version.versionName, version.docs.map((doc) => doc.id)]), [['current', ['public']], ['1.0', ['private']]])
+})
+
+test('watches every source file and the files included from outside the docs, but not the mirror', async () => {
+  const { siteDir, mirror, plugin } = await loadDocs({
+    'versions.json': '["1.0"]',
+    'versioned_docs/version-1.0/old.md': '# Old\n',
+    'sidebars.js': 'module.exports = {}\n',
+    'docs/a.crv': '= A\n\n{{ code.ts @code:ts }}\n\n{{ ../shared/[id].crv }}\n\n{{ ../shared/gone.crv }}\n',
+    'docs/code.ts': 'const a = 1\n',
+    'shared/[id].crv': '{{ deep.crv }}\n',
+    'shared/deep.crv': 'Deep.\n',
+  }, { includeRoot: '.', sidebarPath: 'sidebars.js' })
+  const watched = plugin.getPathsToWatch().map((file) => path.resolve(siteDir, file))
+  const inSite = (...files) => files.map((file) => path.join(siteDir, file))
+  for (const file of inSite('docs/**/*', 'shared/[id].crv', 'shared/deep.crv', 'sidebars.js', 'versioned_docs/version-1.0/**/*.{md,mdx}')) assert.ok(watched.includes(file), file)
+  assert.deepEqual(watched.filter((file) => file.startsWith(mirror)), [])
+  assert.equal(new Set(watched).size, watched.length)
+})
+
+test('lists only pages and metadata before content is loaded, for the commands that rewrite or parse the files', async () => {
+  const { siteDir } = await loadDocs({ 'docs/a.crv': '{{ code.ts @code:ts }}\n', 'docs/code.ts': 'const =\n' })
+  const context = await loadContext({ siteDir })
+  const plugin = await docusaurusCarve(context, validateOptions({ validate: normalizePluginOptions, options: {} }))
+  assert.deepEqual(plugin.getPathsToWatch().filter((file) => file.startsWith(path.join(siteDir, 'docs'))), [path.join(siteDir, 'docs', '**', '*.{crv,md,mdx,json,yml,yaml}')])
+})
+
+test('loads that overlap do not disturb each other', async () => {
+  const { siteDir, plugin } = await loadDocs(Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`docs/p${i}.crv`, `= P${i}\n`])))
+  const first = plugin.loadContent()
+  await writeFile(path.join(siteDir, 'docs', 'late.crv'), '= Late\n')
+  const contents = await Promise.all([first, ...Array.from({ length: 5 }, () => plugin.loadContent())])
+  for (const content of contents.slice(1)) assert.equal(content.loadedVersions[0].docs.length, 21)
+  await writeFile(path.join(siteDir, 'docs', 'late.md'), '# Late\n')
+  await assert.rejects(plugin.loadContent(), /map to the same/)
+  await rm(path.join(siteDir, 'docs', 'late.md'))
+  assert.equal((await plugin.loadContent()).loadedVersions[0].docs.length, 21)
 })
 
 test('edit links point at the source files', async () => {

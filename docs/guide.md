@@ -80,6 +80,11 @@ to each document and cannot escape the configured docs directory. Set
 `includes: false` to leave directives literal, or set `includeRoot` to another
 absolute containment root; a relative `includeRoot` is refused.
 
+`docusaurus start` refreshes the pages when any file in the docs directory
+changes, images and included files among them, and when a file they include from
+outside it changes. Docusaurus reads the list of files to watch once, so restart
+it after a page starts to include another file from outside the docs directory.
+
 A directive can take one named region of a file instead of the whole file. In
 a Carve file the region sits between `%% #region intro` and `%% #endregion`. A
 source file can be included as a code block, with region markers in its own
