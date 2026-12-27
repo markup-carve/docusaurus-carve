@@ -26,20 +26,25 @@ async function select(patterns, cwd, options) {
  * the older versions, which share them. Partials it does not publish stay for imports.
  */
 async function removeExcludedPages({ include, exclude }, sourcePath, mirrorPath, pages) {
-  const namesCarve = (pattern) => /crv[^/]*$/.test(pattern)
-  const patterns = [...new Set(include)]
-  const rules = patterns.flatMap((pattern, index) => (pattern.startsWith('!') && namesCarve(pattern) ? [{ ignore: [pattern.slice(1)], later: patterns.slice(index + 1) }] : []))
-  if (exclude.some(namesCarve)) rules.push({ ignore: exclude.filter(namesCarve), later: [] })
-  if (!rules.length || !pages.size) return
+  const namesCarve = (pattern) => /\.crv\b|[{,(|]crv[,})|]/.test(pattern)
+  const dropped = exclude.filter(namesCarve)
+  if (!pages.size || !(dropped.length || include.some((pattern) => pattern.startsWith('!') && namesCarve(pattern)))) return
   const published = await select(include, mirrorPath, { ignore: exclude })
   const removed = new Set()
-  for (const { ignore, later } of rules) {
+  const drop = async (ignore, selected) => {
     const kept = await select('**/*.crv', sourcePath, { dot: true, ignore })
-    // As in a glob list, a later pattern can select the page again.
-    const [again, againSource] = await Promise.all([select(later, mirrorPath), select(later, sourcePath)])
-    for (const [page, source] of pages) {
-      if (published.has(page) && !kept.has(source) && !again.has(page) && !againSource.has(source)) removed.add(page)
+    for (const [page, source] of pages) if (published.has(page) && !kept.has(source) && !selected?.has(page)) removed.add(page)
+  }
+  if (dropped.length) await drop(dropped)
+  // As in a glob list, a later pattern can select a page again, so read the list from its end.
+  const selected = new Set()
+  for (const pattern of [...new Set(include)].reverse()) {
+    if (pattern.startsWith('!')) {
+      if (namesCarve(pattern)) await drop([pattern.slice(1)], selected)
+      continue
     }
+    const [names, sources] = await Promise.all([select(pattern, mirrorPath), select(pattern, sourcePath)])
+    for (const [page, source] of pages) if (names.has(page) || sources.has(source)) selected.add(page)
   }
   await Promise.all([...removed].map((page) => rm(path.join(mirrorPath, page))))
 }
