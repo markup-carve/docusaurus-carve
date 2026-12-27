@@ -22,8 +22,35 @@ async function loadDocs(files, options = {}) {
   const plugin = await docusaurusCarve(context, validateOptions({ validate: normalizePluginOptions, options }))
   const { loadedVersions } = await plugin.loadContent()
   const mirror = path.join(context.generatedFilesDir, 'docusaurus-carve', 'default')
-  return { siteDir, mirror, docs: loadedVersions[0].docs.sort((a, b) => a.id.localeCompare(b.id)) }
+  return { siteDir, mirror, versions: loadedVersions, docs: loadedVersions[0].docs.sort((a, b) => a.id.localeCompare(b.id)) }
 }
+
+const ids = ({ docs }) => docs.map((doc) => doc.id)
+
+test('an exclude pattern that names a Carve source leaves its page out', async () => {
+  const files = { 'docs/public.crv': '= Public\n', 'docs/a (b)/private.crv': '= Private\n', 'docs/plain.md': '# Plain\n', 'docs/_part.crv': 'Part.\n' }
+  const defaults = await loadDocs({ ...files, 'docs/_parts/x.crv': 'Part.\n' })
+  assert.deepEqual(ids(defaults), ['a (b)/private', 'plain', 'public'])
+  assert.equal(await readFile(path.join(defaults.mirror, '_parts', 'x.md'), 'utf8'), 'Part.\n')
+  for (const pattern of ['**/private.crv', '**/private[.]crv', '{a*/private.crv,sub/other.md}', '**/priv*.{mdx,crv}', './a*/private.crv']) {
+    assert.deepEqual(ids(await loadDocs(files, { exclude: [pattern, '**/_*'] })), ['plain', 'public'], pattern)
+  }
+  const flat = { 'docs/public.crv': '= Public\n', 'docs/private.crv': '= Private\n' }
+  assert.deepEqual(ids(await loadDocs(flat, { exclude: ['!(public).crv'] })), ['public'])
+  assert.deepEqual(ids(await loadDocs(flat, { include: ['**/*.md', './private.md'], exclude: ['private.crv'] })), ['public'])
+  const folder = { 'docs/public.crv': '= Public\n', 'docs/sub/a.crv': '= A\n', 'docs/sub/b.md': '# B\n' }
+  assert.deepEqual(ids(await loadDocs(folder, { include: ['sub/*.md', 'public.md'], exclude: ['sub', '**/x.crv'] })), ['public', 'sub/a', 'sub/b'])
+})
+
+test('excluding a Carve page keeps a page of that name in an older version', async () => {
+  const { versions } = await loadDocs({
+    'versions.json': '["1.0"]',
+    'versioned_docs/version-1.0/private.md': '# Old\n',
+    'docs/private.crv': '= Private\n',
+    'docs/public.crv': '= Public\n',
+  }, { exclude: ['**/private.crv'] })
+  assert.deepEqual(versions.map((version) => [version.versionName, version.docs.map((doc) => doc.id)]), [['current', ['public']], ['1.0', ['private']]])
+})
 
 test('edit links point at the source files', async () => {
   const files = { 'docs/a.crv': '= A\n', 'docs/b.md': '# B\n' }

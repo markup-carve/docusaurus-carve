@@ -1,6 +1,7 @@
 import * as contentDocsModule from '@docusaurus/plugin-content-docs'
+import { rm } from 'node:fs/promises'
 import path from 'node:path'
-import { normalizeUrl, posixPath } from '@docusaurus/utils'
+import { Globby, normalizeUrl, posixPath } from '@docusaurus/utils'
 import { fileURLToPath } from 'node:url'
 import { formatWarning, prepareDocs } from './prepare.mjs'
 
@@ -12,6 +13,22 @@ export function validateOptions(args) {
   const { carveOptions, includes, includeRoot, lint, prism, htmlBlocks, ...docsOptions } = args.options
   const validated = contentDocsModule.validateOptions({ ...args, options: docsOptions })
   return { ...validated, carveOptions, includes, includeRoot, lint, prism, htmlBlocks }
+}
+
+/**
+ * Removes the pages from the mirror that an `exclude` pattern names as `.crv`. The docs plugin applies
+ * all other patterns itself, and extending them here would also change the older versions, which share
+ * them. Partials it does not publish stay for imports.
+ */
+async function removeExcludedPages({ include, exclude }, sourcePath, mirrorPath, pages) {
+  const ignore = exclude.filter((pattern) => /(?<![\w-])crv(?![\w/-])/.test(pattern))
+  if (!ignore.length || !pages.size) return
+  const select = async (patterns, cwd, options) => new Set((await Globby(patterns, { cwd, ...options })).map((file) => path.posix.normalize(file)))
+  const [published, kept] = await Promise.all([
+    select(include, mirrorPath, { ignore: exclude }),
+    select('**/*.crv', sourcePath, { dot: true, ignore }),
+  ])
+  for (const [page, source] of pages) if (published.has(page) && !kept.has(source)) await rm(path.join(mirrorPath, page))
 }
 
 /**
@@ -40,7 +57,7 @@ export default async function docusaurusCarve(context, options = {}) {
   delete docsOptions.prism
   delete docsOptions.htmlBlocks
 
-  const { editUrl } = options
+  const { include, exclude, editUrl } = options
   const mirrorDir = posixPath(path.relative(context.siteDir, mirrorPath))
   const sourceDir = posixPath(path.relative(context.siteDir, sourcePath))
   let pages = new Map()
@@ -54,6 +71,7 @@ export default async function docusaurusCarve(context, options = {}) {
     const result = await prepareDocs(sourcePath, mirrorPath, { carveOptions, ...includeOptions })
     for (const warning of result.warnings) console.warn(`docusaurus-carve: ${formatWarning(warning, context.siteDir)}`)
     pages = result.pages
+    if (include && exclude) await removeExcludedPages({ include, exclude }, sourcePath, mirrorPath, pages)
   }
   await prepare()
   const contentDocs = typeof contentDocsModule.default === 'function'
