@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { smartQuotes, withExtensions } from '@markup-carve/carve/extensions'
 import { convertCarve, formatWarning, prepareDocs } from '../src/index.mjs'
 import { markdownRegistry } from '../src/prepare.mjs'
 
@@ -350,4 +351,46 @@ test('the mdx mirror keeps paragraphs that open with import or export', async ()
     const { compiled } = await hostRead(await convertCarve(source))
     assert.match(compiled, /import this is text"|"export const x = 1"/, source)
   }
+})
+
+test('takes renderer-only carveOptions without htmlBlocks, and still refuses unknown ones', async () => {
+  for (const rawHtml of [true, false]) {
+    for (const htmlBlocks of [true, false]) assert.equal(await convertCarve('= Hi\n', { htmlBlocks, carveOptions: { rawHtml } }), '# Hi\n')
+  }
+  await assert.rejects(() => convertCarve('= Hi\n', { carveOptions: { allowRawHtml: true } }), /allowRawHtml/)
+})
+
+test('writes with the registered extensions', async () => {
+  const { extensions } = withExtensions(smartQuotes({ openDoubleQuote: '«', closeDoubleQuote: '»' }))
+  assert.equal(await convertCarve('"Hello"\n', { carveOptions: { extensions } }), '«Hello»\n')
+  assert.match(await convertCarve('{.note}\n"Hello"\n', { htmlBlocks: true, carveOptions: { extensions } }), /«Hello»/)
+})
+
+test('a page format in frontmatter wins over the site format', async () => {
+  const page = (format) => `---\nmdx:\n  format: ${format}\n---\n\nSee <https://example.com>.\n\n{.note}\nA\n`
+  const mdx = await convertCarve(page('mdx'), { markdownFormat: 'md', htmlBlocks: true })
+  assert.match(mdx, /See \[https:\/\/example\.com\]/)
+  assert.match(mdx, /dangerouslySetInnerHTML/)
+  for (const format of ['md', 'detect']) {
+    const md = await convertCarve(page(format), { markdownFormat: 'mdx', htmlBlocks: true })
+    assert.match(md, /See <https:\/\/example\.com>/)
+    assert.match(md, /<div class="carve-html"><p class="note">A<\/p><\/div>/)
+  }
+})
+
+test('frontmatter strings that look like dates or numbers stay strings', async () => {
+  const strings = { title: '2025-01-02', time: '2025-01-02T10:00:00Z', octal: '0o12', binary: '0b11' }
+  const yaml = Object.entries(strings).map(([key, value]) => `${key}: "${value}"\n`).join('')
+  for (const source of [`---\n${yaml}---\n\nx\n`, `--- json\n${JSON.stringify(strings)}\n---\n\nx\n`]) {
+    assert.deepEqual((await hostRead(await convertCarve(source))).frontMatter, strings)
+  }
+  const { frontMatter } = await hostRead(await convertCarve('---\ndate: 2025-01-02\n---\n\nx\n'))
+  assert.deepEqual(frontMatter.date, new Date('2025-01-02'))
+})
+
+test('strictLosses counts the losses of the page, not of the htmlBlocks comparison', async () => {
+  const strict = { htmlBlocks: true, carveOptions: { strictLosses: true } }
+  assert.match(await convertCarve('{.note}\nA\n', strict), /<p class=\\"note\\">A<\/p>/)
+  await assert.rejects(() => convertCarve('{.note}\nA\n', { ...strict, htmlBlocks: false }), /markdown-attributes-dropped/)
+  await assert.rejects(() => convertCarve('{.note}\nA [x](other.md)\n', strict), /markdown-attributes-dropped/)
 })
