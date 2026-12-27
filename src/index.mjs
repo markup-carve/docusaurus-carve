@@ -1,6 +1,7 @@
 import * as contentDocsModule from '@docusaurus/plugin-content-docs'
+import { rm } from 'node:fs/promises'
 import path from 'node:path'
-import { normalizeUrl, posixPath } from '@docusaurus/utils'
+import { Globby, normalizeUrl, posixPath } from '@docusaurus/utils'
 import { fileURLToPath } from 'node:url'
 import { formatWarning, prepareDocs } from './prepare.mjs'
 
@@ -12,6 +13,48 @@ export function validateOptions(args) {
   const { carveOptions, includes, includeRoot, lint, prism, htmlBlocks, ...docsOptions } = args.options
   const validated = contentDocsModule.validateOptions({ ...args, options: docsOptions })
   return { ...validated, carveOptions, includes, includeRoot, lint, prism, htmlBlocks }
+}
+
+/** Glob matching among the files of one extension, with the include and ignore semantics Docusaurus uses. */
+function fileMatcher(cwd, extension) {
+  const list = async (patterns, options) => (await Globby(patterns, { cwd, ...options })).map((file) => path.posix.normalize(file))
+  const every = `**/*${extension}`
+  return {
+    included: async (pattern) => new Set(await list([pattern])),
+    ignored: async (patterns) => {
+      const [all, left] = await Promise.all([list([every], { dot: true }), list([every], { dot: true, ignore: patterns })])
+      const remaining = new Set(left)
+      return new Set(all.filter((file) => !remaining.has(file)))
+    },
+  }
+}
+
+/**
+ * Applies the site's `include` and `exclude` to Carve sources under both their `.crv` name and their
+ * mirror name. A page they leave out but the docs plugin would publish leaves the mirror; other
+ * partials stay there for imports. The return value is `include` plus the mirror path of every
+ * selected page it does not match.
+ */
+async function selectPages({ include, exclude }, sourcePath, mirrorPath, pages) {
+  const literal = (file) => file.replace(/[\\^$*+?()[\]{}!|@]/g, (character) => `\\${character}`)
+  const names = [fileMatcher(sourcePath, '.crv'), fileMatcher(mirrorPath, '.md')]
+  const steps = await Promise.all([...new Set(include)].map(async (pattern) => {
+    const negated = pattern.startsWith('!')
+    const [source, page] = await Promise.all(names.map((matcher) => (negated ? matcher.ignored([pattern.slice(1)]) : matcher.included(pattern))))
+    return { negated, source, page }
+  }))
+  const excluded = await names[0].ignored(exclude)
+  const published = new Set((await Globby(include, { cwd: mirrorPath, ignore: exclude })).map((file) => path.posix.normalize(file)))
+  const named = []
+  for (const [page, source] of pages) {
+    // As in a glob list, the last pattern that matches decides.
+    const last = steps.findLast((step) => step.source.has(source) || step.page.has(page))
+    const selected = last && !last.negated && !excluded.has(source)
+    // Naming a page the host already finds as `./page.md` would load it twice.
+    if (selected && !published.has(page)) named.push(literal(page))
+    else if (!selected && published.has(page)) await rm(path.join(mirrorPath, page))
+  }
+  return [...include, ...named]
 }
 
 /**
@@ -40,7 +83,7 @@ export default async function docusaurusCarve(context, options = {}) {
   delete docsOptions.prism
   delete docsOptions.htmlBlocks
 
-  const { editUrl } = options
+  const { include, exclude, editUrl } = options
   const mirrorDir = posixPath(path.relative(context.siteDir, mirrorPath))
   const sourceDir = posixPath(path.relative(context.siteDir, sourcePath))
   let pages = new Map()
@@ -54,6 +97,8 @@ export default async function docusaurusCarve(context, options = {}) {
     const result = await prepareDocs(sourcePath, mirrorPath, { carveOptions, ...includeOptions })
     for (const warning of result.warnings) console.warn(`docusaurus-carve: ${formatWarning(warning, context.siteDir)}`)
     pages = result.pages
+    // The docs plugin reads this object on every load.
+    if (include && exclude) docsOptions.include = await selectPages({ include, exclude }, sourcePath, mirrorPath, pages)
   }
   await prepare()
   const contentDocs = typeof contentDocsModule.default === 'function'
