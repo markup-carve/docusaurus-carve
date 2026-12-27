@@ -297,7 +297,8 @@ async function mixedBody(carve, registry, tree, options, format, mdx, results, w
     return { type: 'paragraph', children: [{ type: 'text', value: `${nonce}${blocks.length - 1}` }] }
   })
   // The writer keeps a definition nothing refers to, so one only the HTML used is left out.
-  const referenced = new Set(children.filter((child) => child.type !== 'link_reference_definition' && child.type !== 'abbreviation_def').flatMap(definitionsOf))
+  const readers = children.filter((child) => child.type !== 'link_reference_definition' && child.type !== 'abbreviation_def')
+  const referenced = new Set(embedded.size ? definitionsOf(readers) : [])
   const remaining = children.filter((child) => !embedded.has(child) || referenced.has(child))
   const result = registry.write('markdown', { ...tree, children: remaining }, options.markdownOptions)
   results.push(result)
