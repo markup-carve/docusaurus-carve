@@ -415,6 +415,16 @@ test('htmlBlocks resolves reference links, images and abbreviations inside the H
   assert.match(markdown, /<figure>&#10;  <img src="https:\/\/example\.com\/logo\.png" alt="A">&#10;  <figcaption>Caption<\/figcaption>/)
   assert.match(markdown, /<p class="note">See <a href="https:\/\/example\.com\/logo\.png">site<\/a>, a <abbr title="central unit">CPU<\/abbr>\.<\/p>/)
   assert.deepEqual(warnings, [])
+  assert.doesNotMatch(markdown, /^\[logo\]:|^\*\[CPU\]:/m)
+  const leading = await hostRead(await convertCarve('[a]: https://example.com\n\n= Hello\n\n{.note}\nA [site][a].\n', { htmlBlocks: true }))
+  assert.equal(leading.contentTitle, 'Hello')
+  const shared = await convertCarve('{.note}\nA [site][a], a CPU.\n\nB [site][a], a CPU.\n\n[a]: https://example.com\n\n*[CPU]: central unit\n', { htmlBlocks: true })
+  assert.match(shared, /B \[site\]\(https:\/\/example\.com\), a <abbr title="central unit">CPU<\/abbr>/)
+})
+
+test('htmlBlocks follows a long chain of footnotes', async () => {
+  const notes = Array.from({ length: 1200 }, (_, i) => `[^${i}]: See [^${i + 1}].\n\n`).join('')
+  assert.match(await convertCarve(`Start[^0].\n\n${notes}[^1200]: End.\n`, { htmlBlocks: true }), /^Start\[\^0\]\./)
 })
 
 test('htmlBlocks warns about a footnote only when the block loses something', async () => {
