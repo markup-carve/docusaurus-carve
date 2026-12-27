@@ -1,5 +1,6 @@
 import * as contentDocsModule from '@docusaurus/plugin-content-docs'
 import path from 'node:path'
+import { normalizeUrl, posixPath } from '@docusaurus/utils'
 import { fileURLToPath } from 'node:url'
 import { formatWarning, prepareDocs } from './prepare.mjs'
 
@@ -39,10 +40,20 @@ export default async function docusaurusCarve(context, options = {}) {
   delete docsOptions.prism
   delete docsOptions.htmlBlocks
 
+  const { editUrl } = options
+  const mirrorDir = posixPath(path.relative(context.siteDir, mirrorPath))
+  const sourceDir = posixPath(path.relative(context.siteDir, sourcePath))
+  let pages = new Map()
+  if (typeof editUrl === 'function') {
+    docsOptions.editUrl = (params) => editUrl(params.versionDocsDirPath === mirrorDir
+      ? { ...params, versionDocsDirPath: sourceDir, docPath: pages.get(params.docPath) ?? params.docPath }
+      : params)
+  }
+
   const prepare = async () => {
     const result = await prepareDocs(sourcePath, mirrorPath, { carveOptions, ...includeOptions })
     for (const warning of result.warnings) console.warn(`docusaurus-carve: ${formatWarning(warning, context.siteDir)}`)
-    return result
+    pages = result.pages
   }
   await prepare()
   const contentDocs = typeof contentDocsModule.default === 'function'
@@ -56,7 +67,16 @@ export default async function docusaurusCarve(context, options = {}) {
     ...docsPlugin,
     async loadContent() {
       await prepare()
-      return originalLoadContent?.()
+      const content = await originalLoadContent?.()
+      if (typeof editUrl === 'string') {
+        const mirrorUrl = `${normalizeUrl([editUrl, mirrorDir])}/`
+        for (const doc of content?.loadedVersions.flatMap((version) => version.docs) ?? []) {
+          if (!doc.editUrl?.startsWith(mirrorUrl)) continue
+          const page = doc.editUrl.slice(mirrorUrl.length)
+          doc.editUrl = normalizeUrl([editUrl, sourceDir, pages.get(page) ?? page])
+        }
+      }
+      return content
     },
     getClientModules() {
       const own = options.prism === false ? [] : [prismClientModule]

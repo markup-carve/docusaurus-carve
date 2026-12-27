@@ -34,6 +34,14 @@ The plugin creates a private Markdown mirror under Docusaurus' generated-files
 directory. It never rewrites source documents. A `.crv` and `.md` with the same
 relative stem are rejected because Docusaurus would assign both the same ID.
 
+Paths in `.crv` pages and in edit links are those of the source files:
+
+- A link from one `.crv` page to another may end in `.crv` or `.md`.
+- An image or linked file outside the docs directory is found relative to the
+  page. Ordinary `.md` and `.mdx` pages are copied unchanged; from them, reach
+  such a file with Docusaurus' `@site/` alias.
+- `editUrl` points at the source file.
+
 The mirror follows the site's `markdown.format`. With the default `mdx`,
 Docusaurus compiles every page as MDX, where `<` opens JSX and `{` opens an
 expression, so the plugin escapes both in text and writes autolinks such as
