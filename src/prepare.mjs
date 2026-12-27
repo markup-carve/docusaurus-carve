@@ -292,19 +292,39 @@ async function mixedBody(carve, registry, tree, options, format, mdx, results, w
       })
       return child
     }
-    const result = registry.write('html', one, htmlOptions)
-    results.push(result)
-    blocks.push(result.output.trim())
+    const fragments = outerFragments(one, html)
+    blocks.push({ one, fragments })
     definitions.forEach((definition) => embedded.add(definition))
-    return { type: 'paragraph', children: [{ type: 'text', value: `${nonce}${blocks.length - 1}` }] }
+    // The writer maps Carve's heading ids to those of Docusaurus; the links are read back below.
+    const links = fragments.map((href) => ({ type: 'link', href, children: [] }))
+    return { type: 'paragraph', children: [{ type: 'text', value: `${nonce}${blocks.length - 1}` }, ...links] }
   })
   // The writer keeps a definition nothing refers to, so one only the HTML used is left out.
   const readers = children.filter((child) => child.type !== 'link_reference_definition' && child.type !== 'abbreviation_def')
   const referenced = new Set(embedded.size ? definitionsOf(readers) : [])
   const remaining = children.filter((child) => !embedded.has(child) || referenced.has(child))
   const result = registry.write('markdown', { ...tree, children: remaining }, options.markdownOptions)
-  results.push(result)
-  return (mdx ? mdx(result.output) : result.output).replace(new RegExp(`^${nonce}(\\d+)$`, 'gm'), (_, index) => embedHtml(blocks[Number(index)], format))
+  const html = []
+  const output = result.output.replace(new RegExp(`^(${nonce}(\\d+))(.*)$`, 'gm'), (_, placeholder, index, links) => {
+    const { one, fragments } = blocks[Number(index)]
+    const written = [...links.matchAll(/\[\]\((#[^()]*)\)/g)].map((match) => match[1])
+    const targets = new Map(written.length === fragments.length ? fragments.map((href, link) => [href, written[link]]) : [])
+    html[index] = registry.write('html', targets.size ? rewriteTargets(one, (href) => targets.get(href) ?? href) : one, htmlOptions)
+    return placeholder
+  })
+  results.push(...html, result)
+  return (mdx ? mdx(output) : output).replace(new RegExp(`^${nonce}(\\d+)$`, 'gm'), (_, index) => embedHtml(html[Number(index)].output.trim(), format))
+}
+
+/** The distinct `#` link destinations in a block that leave its `html`, but for those Markdown has to escape. */
+function outerFragments(tree, html) {
+  const found = new Set()
+  const ids = new Set(Array.from(html.matchAll(/ id="([^"]*)"/g), (match) => `#${match[1]}`))
+  rewriteTargets(tree, (href, type) => {
+    if (type === 'link' && /^#[^\\()<>|&"\s]+$/.test(href) && !ids.has(href)) found.add(href)
+    return href
+  })
+  return [...found]
 }
 
 /** Finds the document's definitions a block refers to, directly or through a footnote. */

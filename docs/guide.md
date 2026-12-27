@@ -163,9 +163,10 @@ links keep working. Two limits:
   as `html-block-footnote`.
 - A block holding a site-relative link or image (`other.md`, `./logo.png`,
   `/docs/x`) stays Markdown, because Docusaurus resolves those only in
-  Markdown; reported as `html-block-relative-link`. Absolute URLs and `#`
-  fragments are fine, so a captioned figure keeps its caption when its image
-  is a full URL.
+  Markdown; reported as `html-block-relative-link`. Absolute URLs are fine, so
+  a captioned figure keeps its caption when its image is a full URL. So are `#`
+  fragments; one that names a heading is written with the id Docusaurus gives
+  that heading.
 
 With the default `mdx` format the HTML is embedded through
 `dangerouslySetInnerHTML`; with `markdown.format: 'md'` or `'detect'` it is a

@@ -436,3 +436,19 @@ test('htmlBlocks warns about a footnote only when the block loses something', as
   assert.deepEqual(await rules('Plain[^a].\n\n[^a]: See [^b].\n\n[^b]: Two.\n'), [])
   assert.ok((await rules('{.note}\nPlain[^a].\n\n[^a]: One.\n')).includes('html-block-footnote'))
 })
+
+test('htmlBlocks links to a heading with the id Docusaurus gives it', async () => {
+  const links = async (source, options) => {
+    const markdown = await convertCarve(source, { htmlBlocks: true, markdownFormat: 'md', ...options })
+    return [...markdown.matchAll(/href="([^"]*)"/g)].map((match) => match[1])
+  }
+  assert.deepEqual(await links('= A\n\n== Hello\n\n{.note}\n[Bad](#Hello)\n'), ['#hello'])
+  const headings = '= A\n\n== Hello World\n\n== Hello World\n\n{#My-ID}\n== Custom\n\n'
+  assert.deepEqual(await links(`${headings}{.note}\n[1](#Hello-World-2) [2](#My-ID) [3][ref] [4](#Hello-World)\n\n[ref]: #Hello-World\n`), ['#hello-world-1', '#custom', '#hello-world', '#hello-world'])
+  const other = ['#nope-X', '#a(b)', '#%3Cp%3E', 'https://example.com/#Hello-World']
+  assert.deepEqual(await links(`${headings}{.note}\n${other.map((href) => `[x](${href})`).join(' ')}\n`), other)
+  // A heading inside the HTML keeps its Carve id.
+  assert.deepEqual(await links('= A\n\n{.box}\n:::\n== Inner Head\n\n[x](#Inner-Head)\n:::\n\n== Inner Head\n'), ['#Inner-Head'])
+  const mdx = await convertCarve('= A\n\n== Hello\n\n{.note}\n[Bad](#Hello)\n', { htmlBlocks: true })
+  assert.match(mdx, /<a href=\\"#hello\\">Bad<\/a>/)
+})
