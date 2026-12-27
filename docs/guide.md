@@ -43,8 +43,9 @@ files:
 - `include` patterns, also those with `!`, have to name a Carve page as `.md`.
 - A link from one `.crv` page to another may end in `.crv` or `.md`.
 - An image or linked file outside the docs directory is found relative to the
-  page. Ordinary `.md` and `.mdx` pages are copied unchanged; from them, reach
-  such a file with Docusaurus' `@site/` alias.
+  page, in `.crv`, `.md` and `.mdx` pages. An `import` or `require()` in an
+  `.mdx` page is not mapped; from there, reach a file outside the docs directory
+  with Docusaurus' `@site/` alias.
 - `editUrl` points at the source file.
 
 The mirror follows the site's `markdown.format`. With the default `mdx`,
