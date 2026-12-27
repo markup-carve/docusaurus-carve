@@ -36,6 +36,9 @@ test('patterns that name a Carve source leave its page out', async () => {
   assert.deepEqual(ids(await loadDocs(files, { include: ['**/*.md', '!**/private.crv'] })), ['plain', 'public'])
   assert.deepEqual(ids(await loadDocs(files, { include: ['**/*.md', '!**/p*.crv', '**/public.crv'] })), ['plain', 'public'])
   assert.deepEqual(ids(await loadDocs(files, { include: ['**/*.md', '!a*/**', 'a*/private.md'] })), ['a (b)/private', 'plain', 'public'])
+  assert.deepEqual(ids(await loadDocs(files, { include: ['**/*.md', './public.md', '!public.crv'], exclude: ['**/_*'] })), ['a (b)/private', 'plain'])
+  const folder = { 'docs/public.crv': '= Public\n', 'docs/sub/a.crv': '= A\n', 'docs/sub/b.md': '# B\n' }
+  assert.deepEqual(ids(await loadDocs(folder, { include: ['sub/*.md', 'public.md'], exclude: ['sub', '**/x.crv'] })), ['public', 'sub/a', 'sub/b'])
   const flat = { 'docs/public.crv': '= Public\n', 'docs/private.crv': '= Private\n' }
   assert.deepEqual(ids(await loadDocs(flat, { exclude: ['!(public).crv'] })), ['public'])
   assert.deepEqual(ids(await loadDocs(flat, { exclude: ['./private.crv'] })), ['public'])
