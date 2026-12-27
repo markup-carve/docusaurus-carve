@@ -40,7 +40,9 @@ files:
 - An `exclude` pattern may name a Carve page as `.crv` or `.md`. A page excluded
   as `.crv` is left out of the mirror. Spell the extension out: `private.c*` does
   not count as naming a Carve page.
-- `include` patterns, also those with `!`, have to name a Carve page as `.md`.
+- An `include` pattern with `!` may name a Carve page as `.crv` or `.md` as well.
+  Other `include` patterns have to name it as `.md`; the build stops when one
+  names a Carve page as `.crv` and no other pattern includes the page.
 - A link from one `.crv` page to another may end in `.crv` or `.md`.
 - An image or linked file outside the docs directory is found relative to the
   page. Ordinary `.md` and `.mdx` pages are copied unchanged; from them, reach

@@ -15,20 +15,39 @@ export function validateOptions(args) {
   return { ...validated, carveOptions, includes, includeRoot, lint, prism, htmlBlocks }
 }
 
+/** Whether a pattern spells out the extension of a Carve page. */
+const namesCarve = (pattern) => /(?<![\w-])crv(?![\w/-])/.test(pattern)
+
 /**
- * Removes the pages from the mirror that an `exclude` pattern names as `.crv`. The docs plugin applies
- * all other patterns itself, and extending them here would also change the older versions, which share
- * them. Partials it does not publish stay for imports.
+ * Applies the `include` and `exclude` patterns that name pages as `.crv`, which the docs plugin cannot match
+ * in the mirror: a page they leave out is removed from it. The docs plugin applies all other patterns itself,
+ * and extending them here would also change the older versions, which share them. Partials it does not publish
+ * stay for imports.
  */
-async function removeExcludedPages({ include, exclude }, sourcePath, mirrorPath, pages) {
-  const ignore = exclude.filter((pattern) => /(?<![\w-])crv(?![\w/-])/.test(pattern))
-  if (!ignore.length || !pages.size) return
+async function applyCarvePatterns({ include, exclude }, sourcePath, mirrorPath, pages) {
+  if (!pages.size || ![...include, ...exclude].some(namesCarve)) return
   const select = async (patterns, cwd, options) => new Set((await Globby(patterns, { cwd, ...options })).map((file) => path.posix.normalize(file)))
-  const [published, kept] = await Promise.all([
-    select(include, mirrorPath, { ignore: exclude }),
-    select('**/*.crv', sourcePath, { dot: true, ignore }),
-  ])
-  for (const [page, source] of pages) if (published.has(page) && !kept.has(source)) await rm(path.join(mirrorPath, page))
+  const published = await select(include, mirrorPath, { ignore: exclude })
+  const wanted = new Set()
+  for (const [index, pattern] of include.entries()) {
+    if (pattern.startsWith('!')) continue
+    // As in Globby, a negated pattern takes from the patterns before it.
+    const ignore = [...exclude, ...include.slice(index + 1).filter((later) => later.startsWith('!')).map((later) => later.slice(1))]
+    const [mirrored, kept, sources, allowed] = await Promise.all([
+      select(pattern, mirrorPath, { ignore }),
+      select('**/*.crv', sourcePath, { dot: true, ignore: ignore.filter(namesCarve) }),
+      namesCarve(pattern) ? select(pattern, sourcePath) : new Set(),
+      namesCarve(pattern) ? select('**/*.md', mirrorPath, { dot: true, ignore }) : new Set(),
+    ])
+    for (const [page, source] of pages) {
+      if (!kept.has(source) || !(mirrored.has(page) || (sources.has(source) && allowed.has(page)))) continue
+      if (!published.has(page)) {
+        throw new Error(`docusaurus-carve: the include pattern ${JSON.stringify(pattern)} names ${source}, but include patterns have to name a Carve page as .md`)
+      }
+      wanted.add(page)
+    }
+  }
+  for (const page of pages.keys()) if (published.has(page) && !wanted.has(page)) await rm(path.join(mirrorPath, page))
 }
 
 /**
@@ -71,7 +90,7 @@ export default async function docusaurusCarve(context, options = {}) {
     const result = await prepareDocs(sourcePath, mirrorPath, { carveOptions, ...includeOptions })
     for (const warning of result.warnings) console.warn(`docusaurus-carve: ${formatWarning(warning, context.siteDir)}`)
     pages = result.pages
-    if (include && exclude) await removeExcludedPages({ include, exclude }, sourcePath, mirrorPath, pages)
+    if (include && exclude) await applyCarvePatterns({ include, exclude }, sourcePath, mirrorPath, pages)
   }
   await prepare()
   const contentDocs = typeof contentDocsModule.default === 'function'

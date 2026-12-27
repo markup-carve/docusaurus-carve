@@ -42,6 +42,27 @@ test('an exclude pattern that names a Carve source leaves its page out', async (
   assert.deepEqual(ids(await loadDocs(folder, { include: ['sub/*.md', 'public.md'], exclude: ['sub', '**/x.crv'] })), ['public', 'sub/a', 'sub/b'])
 })
 
+test('a negated include pattern that names a Carve source leaves its page out', async () => {
+  const files = { 'docs/public.crv': '= Public\n', 'docs/private.crv': '= Private\n', 'docs/plain.md': '# Plain\n', 'docs/sub/private.crv': '= Sub\n' }
+  const include = async (...patterns) => ids(await loadDocs(files, { include: patterns }))
+  for (const pattern of ['!**/private.crv', '!**/private.md', '!**/priv*.{md,crv}']) {
+    assert.deepEqual(await include('**/*.md', pattern), ['plain', 'public'], pattern)
+  }
+  // A later pattern includes a page again, however the pages are named.
+  assert.deepEqual(await include('**/*.md', '!**/private.crv', 'sub/*.md'), ['plain', 'public', 'sub/private'])
+  assert.deepEqual(await include('**/*.md', '!**/private.md', 'sub/*.md'), ['plain', 'public', 'sub/private'])
+  assert.deepEqual(await include('**/*.md', '!**/private.crv', 'sub/*.crv'), ['plain', 'public', 'sub/private'])
+})
+
+test('an include pattern that names Carve sources stops the build when nothing else includes them', async () => {
+  const files = { 'docs/public.crv': '= Public\n', 'docs/_part.crv': 'Part.\n', 'docs/plain.md': '# Plain\n' }
+  await assert.rejects(loadDocs(files, { include: ['plain.md', '**/*.crv'] }), {
+    message: 'docusaurus-carve: the include pattern "**/*.crv" names public.crv, but include patterns have to name a Carve page as .md',
+  })
+  for (const include of [['**/*.md', '**/*.crv'], ['**/*.{md,mdx,crv}']]) assert.deepEqual(ids(await loadDocs(files, { include })), ['plain', 'public'], include[0])
+  assert.deepEqual(ids(await loadDocs(files, { include: ['plain.md', '**/*.crv'], exclude: ['public.crv', '**/_*'] })), ['plain'])
+})
+
 test('excluding a Carve page keeps a page of that name in an older version', async () => {
   const { versions } = await loadDocs({
     'versions.json': '["1.0"]',
