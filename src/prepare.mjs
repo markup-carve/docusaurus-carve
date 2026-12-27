@@ -202,14 +202,22 @@ export async function convertCarve(source, options = {}) {
   }
   // A loss is something the Markdown the docs plugin reads no longer says. An include the
   // parse already reported is not reported again as the writer's include-unresolved loss.
-  const includeFailures = new Set(parsed.diagnostics.filter((d) => d.code.startsWith('include-')).map(rangeKey))
+  const includeDiagnostics = parsed.diagnostics.filter((d) => d.code.startsWith('include-'))
+  const includeFailures = new Set(includeDiagnostics.map(rangeKey))
+  // Include failures the writer has not listed are in its suppressed count, though the parse reported them.
+  let unlistedIncludes = includeDiagnostics.length + parsed.suppressedDiagnostics
+  let suppressedLosses = 0
   for (const result of results) {
+    suppressedLosses += result.suppressedDiagnostics
     for (const diagnostic of result.diagnostics) {
+      if (diagnostic.code === 'include-unresolved') unlistedIncludes--
       if (diagnostic.code === 'include-unresolved' && includeFailures.has(rangeKey(diagnostic))) continue
       warnings.push(warningOf(diagnostic))
     }
   }
   if (parsed.suppressedDiagnostics) warnings.push({ message: `${parsed.suppressedDiagnostics} more include diagnostics were not reported` })
+  suppressedLosses -= Math.max(0, unlistedIncludes)
+  if (suppressedLosses > 0) warnings.push({ message: `${suppressedLosses} more export ${suppressedLosses === 1 ? 'loss was' : 'losses were'} not reported` })
   options.onWarnings?.(warnings.map((warning) => ({ ...warning, file: warning.file ?? sourcePath })))
   // Docusaurus would take a missing title from the raw first heading, separators included.
   const heading = data?.title === undefined ? mdx?.title : undefined

@@ -322,6 +322,23 @@ test('counts include diagnostics past the engine cap instead of dropping them', 
   assert.ok(warnings.some((warning) => warning.message === '3 more include diagnostics were not reported'))
 })
 
+test('counts export losses past the engine cap instead of dropping them', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'docusaurus-carve-loss-cap-'))
+  const run = async (source, options) => {
+    const warnings = []
+    await convertCarve(source, { sourcePath: path.join(root, 'page.crv'), ...options, onWarnings: (items) => warnings.push(...items) })
+    return { rules: warnings.filter((warning) => warning.rule).length, counts: warnings.filter((warning) => !warning.rule).map((warning) => warning.message) }
+  }
+  const losses = (count) => '{.a}\nx\n\n'.repeat(count)
+  const includes = (count) => '{{ missing.crv }}\n\n'.repeat(count)
+  assert.deepEqual(await run(losses(100)), { rules: 100, counts: [] })
+  assert.deepEqual(await run(losses(101)), { rules: 100, counts: ['1 more export loss was not reported'] })
+  assert.deepEqual(await run(losses(5), { carveOptions: { maxLosses: 2 } }), { rules: 2, counts: ['3 more export losses were not reported'] })
+  assert.deepEqual(await run(includes(103)), { rules: 100, counts: ['3 more include diagnostics were not reported'] })
+  assert.deepEqual(await run(includes(103) + losses(4)), { rules: 100, counts: ['3 more include diagnostics were not reported', '4 more export losses were not reported'] })
+  assert.deepEqual(await run(losses(101) + includes(3)), { rules: 103, counts: ['1 more export loss was not reported'] })
+})
+
 test('a page that opens with a thematic break is not read as frontmatter', async () => {
   const source = '***\n\ndraft: true\n\n***\n\nHello\n'
   for (const options of [{}, { markdownFormat: 'md' }, { htmlBlocks: true }]) {
