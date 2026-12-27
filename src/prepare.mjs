@@ -259,14 +259,17 @@ async function mixedBody(carve, registry, tree, options, format, mdx, results, w
   // The comparison only picks the blocks; losses count in what is written.
   const compareHtml = { ...htmlOptions, strictLosses: false }
   const compareMarkdown = { ...options.markdownOptions, strictLosses: false }
-  const notes = tree.children.filter((child) => NOTE_TYPES.has(child.type))
+  const definitionsOf = definitionLookup(tree.children)
   const nonce = `carvehtml${Math.random().toString(36).slice(2)}x`
   const blocks = []
+  const embedded = new Set()
   const children = tree.children.map((child) => {
     if (KEEP_MARKDOWN.has(child.type) || NOTE_TYPES.has(child.type)) return child
-    const one = { ...tree, children: [child, ...notes] }
+    // Without its definitions a reference is written as literal text.
+    const definitions = definitionsOf(child)
+    const one = { ...tree, children: [child, ...definitions] }
     const html = registry.write('html', one, compareHtml).output
-    const markdown = registry.write('markdown', { ...tree, children: [child] }, compareMarkdown).output
+    const markdown = registry.write('markdown', one, compareMarkdown).output
     let reread
     try {
       reread = carve.render(importDocument(markdown, { from: 'gfm' }).tree, compareHtml)
@@ -287,14 +290,41 @@ async function mixedBody(carve, registry, tree, options, format, mdx, results, w
       })
       return child
     }
-    const result = registry.write('html', { ...tree, children: [child] }, htmlOptions)
+    const result = registry.write('html', one, htmlOptions)
     results.push(result)
     blocks.push(result.output.trim())
+    definitions.forEach((definition) => embedded.add(definition))
     return { type: 'paragraph', children: [{ type: 'text', value: `${nonce}${blocks.length - 1}` }] }
   })
-  const result = registry.write('markdown', { ...tree, children }, options.markdownOptions)
+  // The writer keeps a definition nothing refers to, so one only the HTML used is left out.
+  const readers = children.filter((child) => child.type !== 'link_reference_definition' && child.type !== 'abbreviation_def')
+  const referenced = new Set(embedded.size ? definitionsOf(readers) : [])
+  const remaining = children.filter((child) => !embedded.has(child) || referenced.has(child))
+  const result = registry.write('markdown', { ...tree, children: remaining }, options.markdownOptions)
   results.push(result)
   return (mdx ? mdx(result.output) : result.output).replace(new RegExp(`^${nonce}(\\d+)$`, 'gm'), (_, index) => embedHtml(blocks[Number(index)], format))
+}
+
+/** Finds the document's definitions a block refers to, directly or through a footnote. */
+function definitionLookup(children) {
+  const definitions = new Map()
+  const idOf = (node) => JSON.stringify([node.namespace, node.key])
+  for (const child of children) {
+    if ((child.type === 'link_reference_definition' || NOTE_TYPES.has(child.type)) && !definitions.has(idOf(child))) definitions.set(idOf(child), child)
+  }
+  return (block) => {
+    const found = new Set()
+    const visit = (node) => {
+      if (!node || typeof node !== 'object') return
+      const definition = node.key === undefined ? undefined : definitions.get(idOf(node))
+      if (definition) found.add(definition)
+      for (const [key, value] of Object.entries(node)) if (key !== 'pos' && key !== 'attrs') visit(value)
+    }
+    visit(block)
+    // The set grows while its footnotes are read.
+    for (const definition of found) visit(definition.children)
+    return [...found]
+  }
 }
 
 const ABSOLUTE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i
