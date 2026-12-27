@@ -146,7 +146,8 @@ links keep working. Two limits:
 - A heading inside a block that becomes HTML (a heading in a div, say) is not
   in the table of contents.
 - A block holding a footnote reference stays Markdown, because Docusaurus
-  numbers the footnotes itself; the build reports it as `html-block-footnote`.
+  numbers the footnotes itself; when that loses something, the build reports it
+  as `html-block-footnote`.
 - A block holding a site-relative link or image (`other.md`, `./logo.png`,
   `/docs/x`) stays Markdown, because Docusaurus resolves those only in
   Markdown; reported as `html-block-relative-link`. Absolute URLs and `#`
