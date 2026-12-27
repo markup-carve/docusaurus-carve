@@ -5,7 +5,7 @@ import path from 'node:path'
 /** Options a Carve 0.2 parse reads; every other carveOptions key, and `extensions`, goes to the writers. */
 const PARSE_OPTIONS = new Set(['extensions', 'headingIds'])
 /** Options the HTML renderer has and the Markdown writer refuses. */
-const HTML_OPTIONS = new Set(['renderers', 'codeBlockRenderer', 'symbols', 'labels', 'sourceLines', 'sections', 'xrefDisplay', 'rawHtml', 'softBreak', 'idPrefix'])
+const HTML_OPTIONS = new Set(['mode', 'allowLosses', 'renderers', 'codeBlockRenderer', 'symbols', 'labels', 'sourceLines', 'sections', 'xrefDisplay', 'rawHtml', 'softBreak', 'idPrefix'])
 
 /** Thrown while the engine has no Markdown writer, which the Docusaurus mirror is written with. */
 export class MarkdownWriterUnavailableError extends Error {
@@ -125,7 +125,7 @@ export async function convertCarve(source, options = {}) {
   if (frontmatter) {
     const { format: frontmatterFormat, value: content } = frontmatter
     // YAML with no content (blank or comments only) parses as null; that is an empty mapping.
-    if (frontmatterFormat === 'yaml') data = parseYamlDocument(content).contents === null ? {} : parseYaml(content, { customTags: ['timestamp'] })
+    if (frontmatterFormat === 'yaml') data = parseYamlDocument(content).contents === null ? {} : parseYaml(content)
     else if (frontmatterFormat === 'toml') data = parseToml(content)
     else if (frontmatterFormat === 'json') data = content.trim() === '' ? {} : JSON.parse(content)
     else throw new Error(`Docusaurus Carve does not support frontmatter format ${JSON.stringify(frontmatterFormat)}`)
@@ -166,12 +166,16 @@ export async function convertCarve(source, options = {}) {
   if (parsed.suppressedDiagnostics) warnings.push({ message: `${parsed.suppressedDiagnostics} more include diagnostics were not reported` })
   options.onWarnings?.(warnings.map((warning) => ({ ...warning, file: warning.file ?? sourcePath })))
   // Docusaurus would take a missing title from the raw first heading, separators included.
-  if (mdx?.title && data?.title === undefined) data = { ...data, title: mdx.title }
+  const heading = data?.title === undefined ? mdx?.title : undefined
+  if (heading) data = { ...data, title: heading }
   // Docusaurus reads any page that opens with `---` as frontmatter.
   body = body.replace(/^---(?=\r?\n|$)/, '***').replace(/^(?=---)/, '\\')
   if (!data) return body
-  // The host reads YAML 1.1 dates and 1.2 octals, so strings that look like either are quoted.
-  return `---\n${stringifyYaml(data, { version: '1.1', customTags: ['intOct'] }).trimEnd()}\n---\n\n${body}`
+  // YAML stays as written, so the host reads the types the author wrote. In the rest, strings
+  // it would read as a date or a number are quoted.
+  const verbatim = !heading && frontmatter?.format === 'yaml' && Object.keys(data).length > 0
+  const yaml = verbatim ? frontmatter.value : stringifyYaml(data, { version: '1.1', customTags: ['intOct'] })
+  return `---\n${yaml.trimEnd()}\n---\n\n${body}`
 }
 
 const SEPARATOR = { type: 'html', value: '<span />' }

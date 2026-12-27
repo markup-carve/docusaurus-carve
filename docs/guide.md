@@ -24,8 +24,8 @@ export default {
 }
 ```
 
-Both `.crv` and existing `.md`/`.mdx` documents can live in `docs/`. Carve
-YAML, TOML, or JSON frontmatter is normalized to YAML so metadata such as
+Both `.crv` and existing `.md`/`.mdx` documents can live in `docs/`. YAML
+frontmatter is passed on, TOML and JSON are converted to YAML, so metadata such as
 `title`, `slug`, `sidebar_position`, `tags`, and `draft` reaches the official
 docs plugin.
 

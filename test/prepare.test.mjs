@@ -214,7 +214,7 @@ test('htmlBlocks applies to included content and still reports losses', async ()
 test('warns when frontmatter runs to the end of the file', async () => {
   const warnings = []
   const markdown = await convertCarve('---\ntitle: x\n\n# Lost\n', { onWarnings: (items) => warnings.push(...items) })
-  assert.doesNotMatch(markdown, /# Lost/)
+  assert.equal((await hostRead(markdown)).content, '')
   // C2-B-163: the 0.2 engine reports unclosed frontmatter itself.
   assert.deepEqual(warnings.map((warning) => [warning.rule, warning.line]), [['unclosed-frontmatter', 1]])
 })
@@ -357,6 +357,7 @@ test('takes renderer-only carveOptions without htmlBlocks, and still refuses unk
   for (const rawHtml of [true, false]) {
     for (const htmlBlocks of [true, false]) assert.equal(await convertCarve('= Hi\n', { htmlBlocks, carveOptions: { rawHtml } }), '# Hi\n')
   }
+  assert.equal(await convertCarve('= Hi\n', { carveOptions: { mode: 'static', allowLosses: [] } }), '# Hi\n')
   await assert.rejects(() => convertCarve('= Hi\n', { carveOptions: { allowRawHtml: true } }), /allowRawHtml/)
 })
 
@@ -384,8 +385,13 @@ test('frontmatter strings that look like dates or numbers stay strings', async (
   for (const source of [`---\n${yaml}---\n\nx\n`, `--- json\n${JSON.stringify(strings)}\n---\n\nx\n`]) {
     assert.deepEqual((await hostRead(await convertCarve(source))).frontMatter, strings)
   }
-  const { frontMatter } = await hostRead(await convertCarve('---\ndate: 2025-01-02\n---\n\nx\n'))
-  assert.deepEqual(frontMatter.date, new Date('2025-01-02'))
+})
+
+test('YAML frontmatter reaches Docusaurus as written', async () => {
+  const yaml = '---\nid: 2025-1-2\ndate: 2025-01-02\ntime: 2025-01-02 10:00:00 +00:15\ntitle: "1_000" # quoted\n---\n'
+  const expected = (await hostRead(`${yaml}\nx\n`)).frontMatter
+  assert.deepEqual((await hostRead(await convertCarve(`${yaml}\nx\n`))).frontMatter, expected)
+  await assert.rejects(() => convertCarve('---\n2025-01-02\n---\n\nx\n'), /must be a mapping/)
 })
 
 test('strictLosses counts the losses of the page, not of the htmlBlocks comparison', async () => {
