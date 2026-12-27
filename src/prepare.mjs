@@ -388,17 +388,20 @@ function targetRewriter({ source, file, outputFile, carveFiles }) {
     const rooted = path.join(source, decoded)
     if (decoded.startsWith('/')) return carveFiles.has(rooted) ? `/${mirrored(source, rooted)}` : target
     const resolved = path.join(directory, decoded)
-    if (carveFiles.has(resolved)) return mirrored(directory, resolved)
-    // Docusaurus also looks up a bare path from the docs root.
-    if (!/^\.\.?\//.test(decoded) && carveFiles.has(rooted)) return `/${mirrored(source, rooted)}`
+    // Docusaurus also looks up a bare path from the docs root, so an explicit one must stay explicit.
+    const explicit = /^\.\.?\//.test(decoded)
+    const local = (link) => explicit && !link.startsWith('../') ? `./${link}` : link
+    if (carveFiles.has(resolved)) return local(mirrored(directory, resolved))
+    if (!explicit && carveFiles.has(rooted)) return `/${mirrored(source, rooted)}`
     const markdown = /\.mdx?$/i.test(decoded)
     // Docusaurus takes other links for a file only with an extension that is not .html; an image is always one.
     if (type !== 'image' && !markdown && (!path.extname(decoded) || decoded.endsWith('.html'))) return target
+    if (!isFile(resolved)) return target
     if (!path.relative(source, resolved).startsWith(`..${path.sep}`)) {
       // A path that leaves the docs and comes back names a directory the mirror does not have.
-      return path.relative(directory, resolved) === path.normalize(decoded) ? target : encode(directory, resolved) + suffix
+      return path.relative(directory, resolved) === path.normalize(decoded) ? target : local(encode(directory, resolved)) + suffix
     }
-    return markdown || !isFile(resolved) ? target : encode(path.dirname(outputFile), resolved) + suffix
+    return markdown ? target : encode(path.dirname(outputFile), resolved) + suffix
   }
 }
 
