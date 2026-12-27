@@ -32,3 +32,7 @@ assert.match(plain, /<p>A literal \{brace\} here\.<\/p>/)
 assert.match(plain, /<p>Inline \$x\^\{2\}\$\.<\/p>/)
 assert.match(plain, /<p>Compare a &lt; b and c &gt; d, and a literal &lt;b&gt; tag\.<\/p>/)
 console.log('e2e: default MDX mirror compiles autolinks, braces and math')
+
+const ordinary = await readFile(new URL('../example/build/ordinary/index.html', import.meta.url), 'utf8')
+assert.match(ordinary, /<img[^>]*alt="An image outside the docs directory"[^>]*src="(?:data:image\/svg|\/assets\/images\/)/, 'the image outside the docs was not bundled')
+console.log('e2e: ordinary page shows an image outside the docs directory')

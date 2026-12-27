@@ -462,6 +462,23 @@ function targetRewriter({ source, file, outputFile, carveFiles }) {
   }
 }
 
+/**
+ * A remark plugin for the ordinary pages, which are copied unchanged: images and links to files outside the docs
+ * are found from the page's source, not from its copy in the mirror. `isCarve` tells the pages Carve wrote.
+ */
+export function sourceTargets({ source, output, isCarve }) {
+  return () => (tree, page) => {
+    const relative = path.relative(output, page.path)
+    if (relative.startsWith('..') || path.isAbsolute(relative) || isCarve(posixPath(relative))) return
+    const rewrite = targetRewriter({ source, file: path.join(source, relative), outputFile: page.path, carveFiles: new Set() })
+    const visit = (node) => {
+      if (node.url && (node.type === 'image' || node.type === 'link')) node.url = rewrite(node.url, node.type)
+      node.children?.forEach(visit)
+    }
+    visit(tree)
+  }
+}
+
 function isFile(file) {
   try {
     return statSync(file).isFile()

@@ -9,6 +9,7 @@ import docusaurusCarve, { validateOptions } from '../src/index.mjs'
 const require = createRequire(import.meta.url)
 const { loadContext } = require('@docusaurus/core/lib/server/site')
 const { normalizePluginOptions } = require('@docusaurus/utils-validation')
+const { createProcessors } = require('@docusaurus/mdx-loader/lib/processor')
 
 /** A site with `files`, and the docs the production content loader finds in it. */
 async function loadDocs(files, options = {}) {
@@ -22,7 +23,7 @@ async function loadDocs(files, options = {}) {
   const plugin = await docusaurusCarve(context, validateOptions({ validate: normalizePluginOptions, options }))
   const { loadedVersions } = await plugin.loadContent()
   const mirror = path.join(context.generatedFilesDir, 'docusaurus-carve', 'default')
-  return { siteDir, mirror, versions: loadedVersions, docs: loadedVersions[0].docs.sort((a, b) => a.id.localeCompare(b.id)) }
+  return { siteDir, mirror, plugin, versions: loadedVersions, docs: loadedVersions[0].docs.sort((a, b) => a.id.localeCompare(b.id)) }
 }
 
 const ids = ({ docs }) => docs.map((doc) => doc.id)
@@ -111,4 +112,37 @@ test('links that leave the docs and come back, and paths that cannot be probed, 
   assert.equal(first, '[1](./b.md#x) [2](./c.md) ![3](./in.png) [4](../docs/route) [8](v1.0/) [9](../docs/v1.0)')
   assert.equal(path.join(mirror, /\((.*)\)/.exec(download)[1]), path.join(siteDir, 'examples', 'demo.crv'))
   assert.equal(probed, `[6](../missing%00.pdf) [7](../${'x'.repeat(300)}.pdf)`)
+})
+
+/** The mirror page `name` as Docusaurus' own MDX loader compiles it. */
+async function compile({ plugin, mirror }, name) {
+  const { options } = plugin.configureWebpack().module.rules[0].use[0]
+  const { mdProcessor, mdxProcessor } = await createProcessors({ options: { ...options, markdownConfig: { ...options.markdownConfig, hooks: { onBrokenMarkdownImages: 'throw', onBrokenMarkdownLinks: 'ignore' } } } })
+  const filePath = path.join(mirror, name)
+  const processor = name.endsWith('.mdx') ? mdxProcessor : mdProcessor
+  return (await processor.process({ content: await readFile(filePath, 'utf8'), filePath, frontMatter: {}, compilerName: 'client' })).content
+}
+
+test('ordinary pages reach images and files outside the docs', async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+  const body = '# Plain\n\n![Logo](../../art/my%20logo.svg#dark) [Terms](../../art/terms.pdf) ![In](../in.svg) [Back](../../docs/other.md)\n\n`![Logo](../../art/my%20logo.svg)`\n'
+  const jsx = '<div>\n![Logo](../../art/my%20logo.svg)\n</div>\n'
+  const site = await loadDocs({
+    'art/my logo.svg': svg,
+    'art/terms.pdf': '',
+    'docs/in.svg': svg,
+    'docs/other.md': '# Other\n',
+    'docs/page.crv': '![Logo](../art/my%20logo.svg)\n',
+    'docs/sub/plain.md': body,
+    'docs/sub/jsx.mdx': `${body}\n${jsx}`,
+  })
+  for (const name of ['sub/plain.md', 'sub/jsx.mdx', 'page.md']) {
+    const required = [...(await compile(site, name)).matchAll(/!(\.[^!"]*)"\)/g)].map((match) => path.join(site.mirror, path.dirname(name), match[1]))
+    const logo = path.join(site.siteDir, 'art', 'my logo.svg')
+    const expected = { 'sub/plain.md': [logo, 'terms', 'in'], 'sub/jsx.mdx': [logo, 'terms', 'in', logo], 'page.md': [logo] }[name]
+      .map((file) => ({ terms: path.join(site.siteDir, 'art', 'terms.pdf'), in: path.join(site.mirror, 'in.svg') })[file] ?? file)
+    assert.deepEqual(required, expected, name)
+  }
+  assert.match(await compile(site, 'sub/plain.md'), /href: "\.\.\/other\.md"/)
+  assert.equal(await readFile(path.join(site.mirror, 'sub', 'plain.md'), 'utf8'), body)
 })

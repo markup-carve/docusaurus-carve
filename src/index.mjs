@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { Globby, normalizeUrl, posixPath } from '@docusaurus/utils'
 import { fileURLToPath } from 'node:url'
-import { formatWarning, prepareDocs } from './prepare.mjs'
+import { formatWarning, prepareDocs, sourceTargets } from './prepare.mjs'
 
 // src/ and the bundled dist/ both sit one level below the package root.
 const packageRoot = path.resolve(typeof __dirname === 'string' ? __dirname : path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -80,6 +80,10 @@ export default async function docusaurusCarve(context, options = {}) {
   const mirrorDir = posixPath(path.relative(context.siteDir, mirrorPath))
   const sourceDir = posixPath(path.relative(context.siteDir, sourcePath))
   let pages = new Map()
+  docsOptions.beforeDefaultRemarkPlugins = [
+    sourceTargets({ source: sourcePath, output: mirrorPath, isCarve: (page) => pages.has(page) }),
+    ...(options.beforeDefaultRemarkPlugins ?? []),
+  ]
   if (typeof editUrl === 'function') {
     docsOptions.editUrl = (params) => editUrl(params.versionDocsDirPath === mirrorDir
       ? { ...params, versionDocsDirPath: sourceDir, docPath: pages.get(params.docPath) ?? params.docPath }
