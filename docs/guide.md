@@ -24,8 +24,9 @@ export default {
 }
 ```
 
-Both `.crv` and existing `.md`/`.mdx` documents can live in `docs/`. Carve
-YAML, TOML, or JSON frontmatter is normalized to YAML so metadata such as
+Both `.crv` and existing `.md`/`.mdx` documents can live in `docs/`. YAML
+frontmatter keeps its values and quotes, and TOML and JSON are converted to
+YAML, so metadata such as
 `title`, `slug`, `sidebar_position`, `tags`, and `draft` reaches the official
 docs plugin.
 
@@ -39,18 +40,21 @@ expression, so the plugin escapes both in text and writes autolinks such as
 `<https://example.com>` as `[https://example.com](https://example.com)`. A URL
 or mail address written as plain text stays text: an empty `<span />` inside it
 keeps Docusaurus from linking it. With
-`'md'` or `'detect'` the mirror is the plain CommonMark Carve writes.
+`'md'` or `'detect'` the mirror is the plain CommonMark Carve writes. A page's
+own `mdx.format` frontmatter wins over the site's format, as in Docusaurus.
 
 Carve 0.2 options can be supplied as `carveOptions`. `extensions` and
-`headingIds` go to the parse; every other key goes to the writers (the
-Markdown writer and, with `htmlBlocks`, the HTML renderer), for example
-`rawHtml`, `urlPolicy` or `smartTypography`. Other options are passed to
+`headingIds` go to the parse; `extensions` and every other key go to the
+writers (the Markdown writer and, with `htmlBlocks`, the HTML renderer), for
+example `urlPolicy` or `smartTypography`. Options only the HTML renderer has,
+such as `rawHtml` or `labels`, apply to the blocks `htmlBlocks` writes as HTML
+and do nothing without it. Other options are passed to
 `@docusaurus/plugin-content-docs`.
 
 ```js
 [carveDocs, {
   path: 'docs',
-  carveOptions: { rawHtml: false },
+  carveOptions: { smartTypography: false },
   includes: true,
 }]
 ```

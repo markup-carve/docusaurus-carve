@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs'
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
-/** Options a Carve 0.2 parse reads; every other carveOptions key goes to the writers. */
+/** Options a Carve 0.2 parse reads; every other carveOptions key, and `extensions`, goes to the writers. */
 const PARSE_OPTIONS = new Set(['extensions', 'headingIds'])
+/** Options the HTML renderer has and the Markdown writer refuses. */
+const HTML_OPTIONS = new Set(['mode', 'allowLosses', 'renderers', 'codeBlockRenderer', 'symbols', 'labels', 'sourceLines', 'sections', 'xrefDisplay', 'rawHtml', 'softBreak', 'idPrefix'])
 
 /** Thrown while the engine has no Markdown writer, which the Docusaurus mirror is written with. */
 export class MarkdownWriterUnavailableError extends Error {
@@ -34,10 +36,13 @@ export async function markdownRegistry() {
 }
 
 function splitOptions(carveOptions) {
-  const parseOptions = {}
-  const writeOptions = {}
-  for (const [key, value] of Object.entries(carveOptions)) (PARSE_OPTIONS.has(key) ? parseOptions : writeOptions)[key] = value
-  return { parseOptions, writeOptions }
+  const entries = Object.entries(carveOptions)
+  const htmlOptions = Object.fromEntries(entries.filter(([key]) => key !== 'headingIds'))
+  return {
+    parseOptions: Object.fromEntries(entries.filter(([key]) => PARSE_OPTIONS.has(key))),
+    htmlOptions,
+    markdownOptions: Object.fromEntries(Object.entries(htmlOptions).filter(([key]) => !HTML_OPTIONS.has(key))),
+  }
 }
 
 /** Line and column of a diagnostic's byte range, counted in the file it names, or in `source`. */
@@ -83,7 +88,7 @@ export async function convertCarve(source, options = {}) {
   const [carve, { fileSystemResolver }, { parse: parseToml }, { parse: parseYaml, parseDocument: parseYamlDocument, stringify: stringifyYaml }] = await Promise.all([
     import('@markup-carve/carve'), import('@markup-carve/carve/node'), import('smol-toml'), import('yaml'),
   ])
-  const { parseOptions, writeOptions } = splitOptions(options.carveOptions ?? {})
+  const { parseOptions, htmlOptions, markdownOptions } = splitOptions(options.carveOptions ?? {})
   const sourcePath = options.sourcePath ? path.resolve(options.sourcePath) : undefined
   let includes
   let includeRoot
@@ -117,10 +122,15 @@ export async function convertCarve(source, options = {}) {
   }
 
   let data
+  let yamlDocument
   if (frontmatter) {
     const { format: frontmatterFormat, value: content } = frontmatter
     // YAML with no content (blank or comments only) parses as null; that is an empty mapping.
-    if (frontmatterFormat === 'yaml') data = parseYamlDocument(content).contents === null ? {} : parseYaml(content)
+    if (frontmatterFormat === 'yaml') {
+      const parsedYaml = parseYamlDocument(content)
+      data = parsedYaml.contents === null ? {} : parseYaml(content)
+      if (parsedYaml.contents !== null) yamlDocument = parsedYaml
+    }
     else if (frontmatterFormat === 'toml') data = parseToml(content)
     else if (frontmatterFormat === 'json') data = content.trim() === '' ? {} : JSON.parse(content)
     else throw new Error(`Docusaurus Carve does not support frontmatter format ${JSON.stringify(frontmatterFormat)}`)
@@ -137,13 +147,15 @@ export async function convertCarve(source, options = {}) {
   // The frontmatter is written once, normalized, below.
   const bodyTree = { ...tree, children: tree.children.filter((child) => child.type !== 'frontmatter') }
   const results = []
-  const format = options.markdownFormat ?? 'mdx'
+  // Docusaurus reads `mdx.format` before the site's format; the mirror is .md, which `detect` reads as CommonMark.
+  const pageFormat = data?.mdx?.format
+  const format = pageFormat ? (pageFormat === 'mdx' ? 'mdx' : 'md') : options.markdownFormat ?? 'mdx'
   const mdx = format === 'mdx' ? await mdxSerializer() : undefined
   let body
   if (options.htmlBlocks) {
-    body = await mixedBody(carve, registry, bodyTree, writeOptions, format, mdx, results, warnings)
+    body = await mixedBody(carve, registry, bodyTree, { htmlOptions, markdownOptions }, format, mdx, results, warnings)
   } else {
-    const result = registry.write('markdown', bodyTree, writeOptions)
+    const result = registry.write('markdown', bodyTree, markdownOptions)
     results.push(result)
     body = mdx ? mdx(result.output) : result.output
   }
@@ -159,11 +171,18 @@ export async function convertCarve(source, options = {}) {
   if (parsed.suppressedDiagnostics) warnings.push({ message: `${parsed.suppressedDiagnostics} more include diagnostics were not reported` })
   options.onWarnings?.(warnings.map((warning) => ({ ...warning, file: warning.file ?? sourcePath })))
   // Docusaurus would take a missing title from the raw first heading, separators included.
-  if (mdx?.title && data?.title === undefined) data = { ...data, title: mdx.title }
+  const heading = data?.title === undefined ? mdx?.title : undefined
+  if (heading) {
+    data = { ...data, title: heading }
+    yamlDocument?.set('title', heading)
+  }
   // Docusaurus reads any page that opens with `---` as frontmatter.
   body = body.replace(/^---(?=\r?\n|$)/, '***').replace(/^(?=---)/, '\\')
   if (!data) return body
-  return `---\n${stringifyYaml(data).trimEnd()}\n---\n\n${body}`
+  // A YAML document keeps the author's quotes, so the host reads the types it was given.
+  // In converted data, strings the host would read as a date or a number are quoted.
+  const yaml = yamlDocument?.toString() ?? stringifyYaml(data, { version: '1.1', customTags: ['intOct'] })
+  return `---\n${yaml.replace(/\n$/, '')}\n---\n\n${body}`
 }
 
 const SEPARATOR = { type: 'html', value: '<span />' }
@@ -234,20 +253,23 @@ const squash = (html) => html.replace(/\s+/g, ' ').trim()
  * same HTML. Headings always stay Markdown so Docusaurus keeps the TOC, and
  * so does a block with a footnote reference or a site-relative link or image.
  */
-async function mixedBody(carve, registry, tree, writeOptions, format, mdx, results, warnings) {
+async function mixedBody(carve, registry, tree, options, format, mdx, results, warnings) {
   const { importDocument } = await import('@markup-carve/carve/import')
-  const htmlOptions = { ...writeOptions, sections: false }
+  const htmlOptions = { ...options.htmlOptions, sections: false }
+  // The comparison only picks the blocks; losses count in what is written.
+  const compareHtml = { ...htmlOptions, strictLosses: false }
+  const compareMarkdown = { ...options.markdownOptions, strictLosses: false }
   const notes = tree.children.filter((child) => NOTE_TYPES.has(child.type))
   const nonce = `carvehtml${Math.random().toString(36).slice(2)}x`
   const blocks = []
   const children = tree.children.map((child) => {
     if (KEEP_MARKDOWN.has(child.type) || NOTE_TYPES.has(child.type)) return child
     const one = { ...tree, children: [child, ...notes] }
-    const html = registry.write('html', one, htmlOptions).output
-    const markdown = registry.write('markdown', { ...tree, children: [child] }, writeOptions).output
+    const html = registry.write('html', one, compareHtml).output
+    const markdown = registry.write('markdown', { ...tree, children: [child] }, compareMarkdown).output
     let reread
     try {
-      reread = carve.render(importDocument(markdown, { from: 'gfm' }).tree, htmlOptions)
+      reread = carve.render(importDocument(markdown, { from: 'gfm' }).tree, compareHtml)
     } catch {
       reread = undefined
     }
@@ -270,7 +292,7 @@ async function mixedBody(carve, registry, tree, writeOptions, format, mdx, resul
     blocks.push(result.output.trim())
     return { type: 'paragraph', children: [{ type: 'text', value: `${nonce}${blocks.length - 1}` }] }
   })
-  const result = registry.write('markdown', { ...tree, children }, writeOptions)
+  const result = registry.write('markdown', { ...tree, children }, options.markdownOptions)
   results.push(result)
   return (mdx ? mdx(result.output) : result.output).replace(new RegExp(`^${nonce}(\\d+)$`, 'gm'), (_, index) => embedHtml(blocks[Number(index)], format))
 }
