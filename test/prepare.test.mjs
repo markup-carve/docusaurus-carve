@@ -325,6 +325,8 @@ test('the mdx mirror keeps addresses and URLs written as text from becoming link
   const { compiled, excerpt } = await hostRead(markdown)
   assert.deepEqual(compiled.match(/href: "[^"]*"/g), ['href: "https://example.org"'])
   assert.equal(excerpt, 'Mail jane.doe@example.org, see https://example.com or www.example.com.')
+  const international = await hostRead(await convertCarve('https://www.éxample.com www.àbc.net https://foo.org/www.中国.cn https://中国.cn\n'))
+  assert.doesNotMatch(international.compiled, /href/)
 })
 
 test('a first heading with an address keeps a clean page title', async () => {
@@ -332,6 +334,9 @@ test('a first heading with an address keeps a clean page title', async () => {
   assert.equal(page.frontMatter.title, 'Write to jane@example.org')
   const titled = await hostRead(await convertCarve('---\ntitle: Mine\n---\n\n= Write to jane@example.org\n'))
   assert.equal(titled.frontMatter.title, 'Mine')
+  const marked = await hostRead(await convertCarve('= first_last@example.org *now* `<span />`\n'))
+  assert.equal(marked.frontMatter.title, 'first_last@example.org now <span />')
+  assert.deepEqual((await hostRead(await convertCarve('= `<span />`\n'))).frontMatter, {})
 })
 
 test('the mdx mirror closes hard breaks in table cells', async () => {

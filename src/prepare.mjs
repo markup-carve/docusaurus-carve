@@ -158,11 +158,8 @@ export async function convertCarve(source, options = {}) {
   }
   if (parsed.suppressedDiagnostics) warnings.push({ message: `${parsed.suppressedDiagnostics} more include diagnostics were not reported` })
   options.onWarnings?.(warnings.map((warning) => ({ ...warning, file: warning.file ?? sourcePath })))
-  // Docusaurus takes a missing title from the raw first heading, separators included.
-  const title = mdx && /^# +(.*)/.exec(body)?.[1]
-  if (title?.includes(SEPARATOR.value) && data?.title === undefined) {
-    data = { ...data, title: title.replaceAll(SEPARATOR.value, '').replace(/`([^`]*)`/g, '$1') }
-  }
+  // Docusaurus would take a missing title from the raw first heading, separators included.
+  if (mdx?.title && data?.title === undefined) data = { ...data, title: mdx.title }
   // Docusaurus reads any page that opens with `---` as frontmatter.
   body = body.replace(/^---(?=\r?\n|$)/, '***').replace(/^(?=---)/, '\\')
   if (!data) return body
@@ -171,7 +168,10 @@ export async function convertCarve(source, options = {}) {
 
 const SEPARATOR = { type: 'html', value: '<span />' }
 /** Where to split text so that GFM's literal autolinks, which ignore escapes, do not link it. */
-const LINK_BOUNDARY = /(?<=https?:)(?=\/\/)|(?<=(?<![a-z\d])www)(?=\.[-\w])|(?<=[-.\w+])(?=@[-\w]+\.)/i
+const LINK_BOUNDARY = /(?<=https?:)(?=\/\/)|(?<=(?<![a-z\d])www)(?=\.)|(?<=[-.\w+])(?=@[-\w]+\.)/i
+
+const textOf = (node) => (node.type === 'html' ? '' : node.value ?? node.alt ?? node.children?.map(textOf).join('') ?? '')
+const hasSeparator = (node) => (node.type === 'html' && node.value === SEPARATOR.value) || Boolean(node.children?.some(hasSeparator))
 
 function prepareMdx(tree, markdown) {
   const visit = (node, parent, linked) => {
@@ -205,7 +205,13 @@ async function mdxSerializer() {
   ])
   // The transforms are what links escaped URLs.
   const mdastExtensions = gfmFromMarkdown().map(({ transforms, ...extension }) => extension)
-  return (markdown) => toMarkdown(prepareMdx(fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions }), markdown), {
+  const serialize = (markdown) => {
+    const tree = prepareMdx(fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions }), markdown)
+    const [first] = tree.children
+    serialize.title = first?.type === 'heading' && first.depth === 1 && hasSeparator(first) ? textOf(first) : undefined
+    return toMarkdown(tree, writerOptions)
+  }
+  const writerOptions = {
     extensions: [gfmToMarkdown(), mdxToMarkdown()],
     resourceLink: true,
     bullet: '-',
@@ -213,7 +219,8 @@ async function mdxSerializer() {
     fences: true,
     listItemIndent: 'one',
     rule: '-',
-  })
+  }
+  return serialize
 }
 
 const KEEP_MARKDOWN = new Set(['heading', 'link_reference_definition'])
