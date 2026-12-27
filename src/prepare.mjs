@@ -158,8 +158,40 @@ export async function convertCarve(source, options = {}) {
   }
   if (parsed.suppressedDiagnostics) warnings.push({ message: `${parsed.suppressedDiagnostics} more include diagnostics were not reported` })
   options.onWarnings?.(warnings.map((warning) => ({ ...warning, file: warning.file ?? sourcePath })))
-  if (!frontmatter) return body
+  // Docusaurus takes a missing title from the raw first heading, separators included.
+  const title = mdx && /^# +(.*)/.exec(body)?.[1]
+  if (title?.includes(SEPARATOR.value) && data?.title === undefined) {
+    data = { ...data, title: title.replaceAll(SEPARATOR.value, '').replace(/`([^`]*)`/g, '$1') }
+  }
+  // Docusaurus reads any page that opens with `---` as frontmatter.
+  body = body.replace(/^---(?=\r?\n|$)/, '***').replace(/^(?=---)/, '\\')
+  if (!data) return body
   return `---\n${stringifyYaml(data).trimEnd()}\n---\n\n${body}`
+}
+
+const SEPARATOR = { type: 'html', value: '<span />' }
+/** Where to split text so that GFM's literal autolinks, which ignore escapes, do not link it. */
+const LINK_BOUNDARY = /(?<=https?:)(?=\/\/)|(?<=(?<![a-z\d])www)(?=\.[-\w])|(?<=[-.\w+])(?=@[-\w]+\.)/i
+
+function prepareMdx(tree, markdown) {
+  const visit = (node, parent, linked) => {
+    // The writer's HTML is `<br>`, paired inline tags and the empty comment that keeps an address from linking.
+    if (node.type === 'html') node.value = node.value.replaceAll('<!---->', SEPARATOR.value).replace(/<br>/g, '<br />')
+    if (!node.children) return
+    if (linked || node.type === 'link' || node.type === 'linkReference') return node.children.forEach((child) => visit(child, node, true))
+    // A link that does not open with `<` or `[` is a literal autolink, which Carve wrote as text.
+    const children = node.children.flatMap((child) => (child.type === 'link' && !/[<[]/.test(markdown[child.position.start.offset]) ? child.children : [child]))
+    node.children = children.flatMap((child, index) => {
+      if (child.type !== 'text') return [child]
+      const parts = child.value.split(LINK_BOUNDARY).flatMap((value, part) => (part ? [SEPARATOR, { type: 'text', value }] : [{ type: 'text', value }]))
+      // MDX reads a top-level paragraph that opens with `import` or `export` as a module statement.
+      const module = index === 0 && node.type === 'paragraph' && parent === tree && /^(?:import|export)(?=\s|$)/.test(child.value)
+      return module ? [SEPARATOR, ...parts] : parts
+    })
+    node.children.forEach((child) => visit(child, node, false))
+  }
+  visit(tree)
+  return tree
 }
 
 /**
@@ -171,7 +203,9 @@ async function mdxSerializer() {
   const [{ fromMarkdown }, { toMarkdown }, { gfm }, { gfmFromMarkdown, gfmToMarkdown }, { mdxToMarkdown }] = await Promise.all([
     import('mdast-util-from-markdown'), import('mdast-util-to-markdown'), import('micromark-extension-gfm'), import('mdast-util-gfm'), import('mdast-util-mdx'),
   ])
-  return (markdown) => toMarkdown(fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }), {
+  // The transforms are what links escaped URLs.
+  const mdastExtensions = gfmFromMarkdown().map(({ transforms, ...extension }) => extension)
+  return (markdown) => toMarkdown(prepareMdx(fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions }), markdown), {
     extensions: [gfmToMarkdown(), mdxToMarkdown()],
     resourceLink: true,
     bullet: '-',

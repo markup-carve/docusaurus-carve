@@ -36,7 +36,9 @@ relative stem are rejected because Docusaurus would assign both the same ID.
 The mirror follows the site's `markdown.format`. With the default `mdx`,
 Docusaurus compiles every page as MDX, where `<` opens JSX and `{` opens an
 expression, so the plugin escapes both in text and writes autolinks such as
-`<https://example.com>` as `[https://example.com](https://example.com)`. With
+`<https://example.com>` as `[https://example.com](https://example.com)`. A URL
+or mail address written as plain text stays text: an empty `<span />` inside it
+keeps Docusaurus from linking it. With
 `'md'` or `'detect'` the mirror is the plain CommonMark Carve writes.
 
 Carve 0.2 options can be supplied as `carveOptions`. `extensions` and

@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { convertCarve, formatWarning, prepareDocs } from '../src/index.mjs'
 import { markdownRegistry } from '../src/prepare.mjs'
+
+const { parseMarkdownFile, DEFAULT_PARSE_FRONT_MATTER } = createRequire(import.meta.url)('@docusaurus/utils')
+const { compile } = await import('@mdx-js/mdx')
+const { default: remarkGfm } = await import('remark-gfm')
+
+/** What Docusaurus reads from a mirror page, and the module MDX compiles its body to. */
+async function hostRead(markdown) {
+  const page = await parseMarkdownFile({ filePath: '/docs/page.md', fileContent: markdown, parseFrontMatter: DEFAULT_PARSE_FRONT_MATTER })
+  return { ...page, compiled: String(await compile(page.content, { remarkPlugins: [remarkGfm] })) }
+}
 
 
 test('converts Carve semantics to Docusaurus-readable Markdown', async () => {
@@ -293,4 +304,45 @@ test('counts include diagnostics past the engine cap instead of dropping them', 
   await convertCarve(source, { sourcePath: path.join(root, 'page.crv'), onWarnings: (list) => { warnings = list } })
   assert.equal(warnings.filter((warning) => warning.rule === 'include-not-found').length, 100)
   assert.ok(warnings.some((warning) => warning.message === '3 more include diagnostics were not reported'))
+})
+
+test('a page that opens with a thematic break is not read as frontmatter', async () => {
+  const source = '***\n\ndraft: true\n\n***\n\nHello\n'
+  for (const options of [{}, { markdownFormat: 'md' }, { htmlBlocks: true }]) {
+    const page = await hostRead(await convertCarve(source, options))
+    assert.deepEqual(page.frontMatter, {}, JSON.stringify(options))
+    assert.match(page.compiled, /draft: true/)
+    assert.match(page.compiled, /Hello/)
+  }
+  const text = await hostRead(await convertCarve('\\-\\-\\-yaml\nb: 1\n'))
+  assert.deepEqual(text.frontMatter, {})
+  assert.match(text.compiled, /---yaml/)
+})
+
+test('the mdx mirror keeps addresses and URLs written as text from becoming links', async () => {
+  const markdown = await convertCarve('Mail jane.doe@example.org, see https://example.com or www.example.com.\n\n[a@b.co](https://example.org)\n')
+  assert.match(markdown, /^Mail jane\.doe<span \/>@example\.org, see https:<span \/>\/\/example\.com or www<span \/>\.example\.com\.\n/)
+  const { compiled, excerpt } = await hostRead(markdown)
+  assert.deepEqual(compiled.match(/href: "[^"]*"/g), ['href: "https://example.org"'])
+  assert.equal(excerpt, 'Mail jane.doe@example.org, see https://example.com or www.example.com.')
+})
+
+test('a first heading with an address keeps a clean page title', async () => {
+  const page = await hostRead(await convertCarve('= Write to jane@example.org\n'))
+  assert.equal(page.frontMatter.title, 'Write to jane@example.org')
+  const titled = await hostRead(await convertCarve('---\ntitle: Mine\n---\n\n= Write to jane@example.org\n'))
+  assert.equal(titled.frontMatter.title, 'Mine')
+})
+
+test('the mdx mirror closes hard breaks in table cells', async () => {
+  const markdown = await convertCarve('|= A |\n| abc\\ |\n+ def |\n')
+  assert.match(markdown, /\| abc<br \/> def \|/)
+  await hostRead(markdown)
+})
+
+test('the mdx mirror keeps paragraphs that open with import or export', async () => {
+  for (const source of ['import this is text\n', 'export const x = 1\n', 'Text.\n\nexport const x = 1\n']) {
+    const { compiled } = await hostRead(await convertCarve(source))
+    assert.match(compiled, /import this is text"|"export const x = 1"/, source)
+  }
 })
