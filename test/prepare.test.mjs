@@ -412,7 +412,7 @@ test('a page format in frontmatter wins over the site format', async () => {
 })
 
 test('frontmatter strings that look like dates or numbers stay strings', async () => {
-  const strings = { title: '2025-01-02', time: '2025-01-02T10:00:00Z', octal: '0o12', binary: '0b11' }
+  const strings = { title: '2025-01-02', time: '2025-01-02T10:00:00Z', octal: '0o12', signed: '-0o12', half: '-.5', binary: '0b11' }
   const yaml = Object.entries(strings).map(([key, value]) => `${key}: "${value}"\n`).join('')
   for (const source of [`---\n${yaml}---\n\nx\n`, `--- json\n${JSON.stringify(strings)}\n---\n\nx\n`]) {
     assert.deepEqual((await hostRead(await convertCarve(source))).frontMatter, strings)
@@ -428,6 +428,15 @@ test('YAML frontmatter reaches Docusaurus with the types the author wrote', asyn
   const dashes = await hostRead(await convertCarve('---\n---foo: test\ndraft: true\n---\n\nx\n'))
   assert.deepEqual(dashes.frontMatter, { '---foo': 'test', draft: true })
   await assert.rejects(() => convertCarve('---\n2025-01-02\n---\n\nx\n'), /must be a mapping/)
+})
+
+test('unquoted YAML numbers mean what Docusaurus reads in them', async () => {
+  for (const value of ['-.5', '+.5', '-.5e3', '1e400', '-1.5E+400', '.5', '-0.5', '1.50', '1e3', '-.inf', '0o12', '-0o12', '1_000', '!!float 1.5']) {
+    for (const yaml of [`title: ${value} # note`, `a: [${value}]`, `${value}: x`]) {
+      const page = `---\n${yaml}\n---\n\nx\n`
+      assert.deepEqual((await hostRead(await convertCarve(page))).frontMatter, (await hostRead(page)).frontMatter, yaml)
+    }
+  }
 })
 
 test('strictLosses counts the losses of the page, not of the htmlBlocks comparison', async () => {
