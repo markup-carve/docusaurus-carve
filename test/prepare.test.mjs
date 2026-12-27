@@ -144,6 +144,20 @@ test('lints during prepare only when asked, and reports an include failure once'
   ])
 })
 
+test('counts warning columns in characters, as the engine does', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'docusaurus-carve-columns-'))
+  await writeFile(path.join(root, 'bom.crv'), '\uFEFF🦊 [go](#missing)\n')
+  const at = async (source) => {
+    const warnings = []
+    await convertCarve(source, { lint: true, sourcePath: path.join(root, 'page.crv'), onWarnings: (items) => warnings.push(...items) })
+    return warnings.map(({ line, column }) => [line, column])
+  }
+  assert.deepEqual(await at('Hé\r\n\r\n🦊 [go](#missing)\r\n'), [[3, 3]])
+  assert.deepEqual(await at('\uFEFF🦊 [go](#missing)\n'), [[1, 3]])
+  assert.deepEqual(await at('a\rb [go](#missing)\n'), [[1, 5]])
+  assert.deepEqual(await at('{{ bom.crv }}\n'), [[1, 3]])
+})
+
 test('htmlBlocks is off by default', async () => {
   const markdown = await convertCarve('{.note}\n:::\nInside.\n:::\n')
   assert.equal(markdown, 'Inside.\n')

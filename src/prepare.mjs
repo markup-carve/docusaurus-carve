@@ -49,20 +49,14 @@ function splitOptions(carveOptions) {
 /** Line and column of a diagnostic's byte range, counted in the file it names, or in `source`. */
 function locate(carve, source, diagnostic, file) {
   if (!diagnostic.range) return {}
-  let text = source
-  if (diagnostic.file !== undefined) {
-    try {
-      text = readFileSync(file, 'utf8')
-    } catch {
-      return {}
-    }
+  const { startOffset } = diagnostic.range
+  if (diagnostic.file === undefined) return carve.positionOf(source, startOffset)
+  try {
+    // The engine counts an included file without its byte order mark.
+    return carve.positionOf(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''), startOffset)
+  } catch {
+    return {}
   }
-  const offset = carve.stringOffsetOfByte(text, diagnostic.range.startOffset)
-  source = text
-  const before = source.slice(0, offset)
-  const line = before.split(/\r\n|\r|\n/).length
-  const column = offset - Math.max(before.lastIndexOf('\n'), before.lastIndexOf('\r')) 
-  return { line, column }
 }
 
 function warningOf(carve, source, diagnostic, includeRoot) {
