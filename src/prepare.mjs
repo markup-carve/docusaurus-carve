@@ -122,10 +122,15 @@ export async function convertCarve(source, options = {}) {
   }
 
   let data
+  let yamlDocument
   if (frontmatter) {
     const { format: frontmatterFormat, value: content } = frontmatter
     // YAML with no content (blank or comments only) parses as null; that is an empty mapping.
-    if (frontmatterFormat === 'yaml') data = parseYamlDocument(content).contents === null ? {} : parseYaml(content)
+    if (frontmatterFormat === 'yaml') {
+      const parsedYaml = parseYamlDocument(content)
+      data = parsedYaml.contents === null ? {} : parseYaml(content)
+      if (parsedYaml.contents !== null) yamlDocument = parsedYaml
+    }
     else if (frontmatterFormat === 'toml') data = parseToml(content)
     else if (frontmatterFormat === 'json') data = content.trim() === '' ? {} : JSON.parse(content)
     else throw new Error(`Docusaurus Carve does not support frontmatter format ${JSON.stringify(frontmatterFormat)}`)
@@ -167,15 +172,17 @@ export async function convertCarve(source, options = {}) {
   options.onWarnings?.(warnings.map((warning) => ({ ...warning, file: warning.file ?? sourcePath })))
   // Docusaurus would take a missing title from the raw first heading, separators included.
   const heading = data?.title === undefined ? mdx?.title : undefined
-  if (heading) data = { ...data, title: heading }
+  if (heading) {
+    data = { ...data, title: heading }
+    yamlDocument?.set('title', heading)
+  }
   // Docusaurus reads any page that opens with `---` as frontmatter.
   body = body.replace(/^---(?=\r?\n|$)/, '***').replace(/^(?=---)/, '\\')
   if (!data) return body
-  // YAML stays as written, so the host reads the types the author wrote. In the rest, strings
-  // it would read as a date or a number are quoted.
-  const verbatim = !heading && frontmatter?.format === 'yaml' && Object.keys(data).length > 0
-  const yaml = verbatim ? frontmatter.value : stringifyYaml(data, { version: '1.1', customTags: ['intOct'] })
-  return `---\n${yaml.trimEnd()}\n---\n\n${body}`
+  // A YAML document keeps the author's quotes, so the host reads the types it was given.
+  // In converted data, strings the host would read as a date or a number are quoted.
+  const yaml = yamlDocument?.toString() ?? stringifyYaml(data, { version: '1.1', customTags: ['intOct'] })
+  return `---\n${yaml.replace(/\n$/, '')}\n---\n\n${body}`
 }
 
 const SEPARATOR = { type: 'html', value: '<span />' }

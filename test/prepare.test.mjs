@@ -387,10 +387,14 @@ test('frontmatter strings that look like dates or numbers stay strings', async (
   }
 })
 
-test('YAML frontmatter reaches Docusaurus as written', async () => {
-  const yaml = '---\nid: 2025-1-2\ndate: 2025-01-02\ntime: 2025-01-02 10:00:00 +00:15\ntitle: "1_000" # quoted\n---\n'
-  const expected = (await hostRead(`${yaml}\nx\n`)).frontMatter
-  assert.deepEqual((await hostRead(await convertCarve(`${yaml}\nx\n`))).frontMatter, expected)
+test('YAML frontmatter reaches Docusaurus with the types the author wrote', async () => {
+  const yaml = 'id: 2025-1-2\ndate: 2025-01-02\ntime: 2025-01-02 10:00:00 +00:15\nlabel: "1_000" # quoted\ntext: |-\n  hello   \n'
+  const expected = (await hostRead(`---\n${yaml}---\n\nx\n`)).frontMatter
+  assert.deepEqual((await hostRead(await convertCarve(`---\n${yaml}---\n\nx\n`))).frontMatter, expected)
+  const titled = await hostRead(await convertCarve(`---\n${yaml}---\n\n= Ask jane@example.org\n`))
+  assert.deepEqual(titled.frontMatter, { ...expected, title: 'Ask jane@example.org' })
+  const dashes = await hostRead(await convertCarve('---\n---foo: test\ndraft: true\n---\n\nx\n'))
+  assert.deepEqual(dashes.frontMatter, { '---foo': 'test', draft: true })
   await assert.rejects(() => convertCarve('---\n2025-01-02\n---\n\nx\n'), /must be a mapping/)
 })
 
