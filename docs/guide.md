@@ -34,13 +34,13 @@ The plugin creates a private Markdown mirror under Docusaurus' generated-files
 directory. It never rewrites source documents. A `.crv` and `.md` with the same
 relative stem are rejected because Docusaurus would assign both the same ID.
 
-Paths in the configuration and in `.crv` pages are those of the source files:
+Paths in `exclude`, in edit links and in `.crv` pages are those of the source
+files:
 
-- An `exclude` pattern, or a `!` pattern in `include`, may name a Carve page as
-  `.crv` or `.md`. A page excluded as `.crv` is left out of the mirror. Spell the
-  extension out: `private.c*` does not count as naming a Carve page.
-- To publish a Carve page, `include` has to match it as `.md`, as the default
-  patterns do.
+- An `exclude` pattern may name a Carve page as `.crv` or `.md`. A page excluded
+  as `.crv` is left out of the mirror. Spell the extension out: `private.c*` does
+  not count as naming a Carve page.
+- `include` patterns, also those with `!`, have to name a Carve page as `.md`.
 - A link from one `.crv` page to another may end in `.crv` or `.md`.
 - An image or linked file outside the docs directory is found relative to the
   page. Ordinary `.md` and `.mdx` pages are copied unchanged; from them, reach

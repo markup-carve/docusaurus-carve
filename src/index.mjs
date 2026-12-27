@@ -15,38 +15,20 @@ export function validateOptions(args) {
   return { ...validated, carveOptions, includes, includeRoot, lint, prism, htmlBlocks }
 }
 
-/** The files `patterns` select in `cwd`, matched the way Docusaurus does. */
-async function select(patterns, cwd, options) {
-  return new Set((await Globby(patterns, { cwd, ...options })).map((file) => path.posix.normalize(file)))
-}
-
 /**
- * Removes the pages from the mirror that an `exclude` pattern, or a `!` pattern in `include`, names as
- * `.crv`. The docs plugin applies all other patterns itself, and extending them here would also change
- * the older versions, which share them. Partials it does not publish stay for imports.
+ * Removes the pages from the mirror that an `exclude` pattern names as `.crv`. The docs plugin applies
+ * all other patterns itself, and extending them here would also change the older versions, which share
+ * them. Partials it does not publish stay for imports.
  */
 async function removeExcludedPages({ include, exclude }, sourcePath, mirrorPath, pages) {
-  const namesCarve = (pattern) => /\.crv\b|[{,(|]crv[,})|]/.test(pattern)
-  const dropped = exclude.filter(namesCarve)
-  if (!pages.size || !(dropped.length || include.some((pattern) => pattern.startsWith('!') && namesCarve(pattern)))) return
-  const published = await select(include, mirrorPath, { ignore: exclude })
-  const removed = new Set()
-  const drop = async (ignore, selected) => {
-    const kept = await select('**/*.crv', sourcePath, { dot: true, ignore })
-    for (const [page, source] of pages) if (published.has(page) && !kept.has(source) && !selected?.has(page)) removed.add(page)
-  }
-  if (dropped.length) await drop(dropped)
-  // As in a glob list, a later pattern can select a page again, so read the list from its end.
-  const selected = new Set()
-  for (const pattern of [...new Set(include)].reverse()) {
-    if (pattern.startsWith('!')) {
-      if (namesCarve(pattern)) await drop([pattern.slice(1)], selected)
-      continue
-    }
-    const [names, sources] = await Promise.all([select(pattern, mirrorPath), select(pattern, sourcePath)])
-    for (const [page, source] of pages) if (names.has(page) || sources.has(source)) selected.add(page)
-  }
-  await Promise.all([...removed].map((page) => rm(path.join(mirrorPath, page))))
+  const ignore = exclude.filter((pattern) => /(?<![\w-])crv(?![\w/-])/.test(pattern))
+  if (!ignore.length || !pages.size) return
+  const select = async (patterns, cwd, options) => new Set((await Globby(patterns, { cwd, ...options })).map((file) => path.posix.normalize(file)))
+  const [published, kept] = await Promise.all([
+    select(include, mirrorPath, { ignore: exclude }),
+    select('**/*.crv', sourcePath, { dot: true, ignore }),
+  ])
+  for (const [page, source] of pages) if (published.has(page) && !kept.has(source)) await rm(path.join(mirrorPath, page))
 }
 
 /**
