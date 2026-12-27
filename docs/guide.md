@@ -97,7 +97,10 @@ line each, with the rule id and the file, line and column. Include problems
 carry the Carve 0.2 codes `include-not-found`, `include-outside-root` and
 `include-unreadable`. A loss is something
 the generated Markdown no longer says, such as a link whose `javascript:`
-destination was blanked. Set `lint: true` to also print the engine's lint
+destination was blanked. After the first 100 losses of a page (`maxLosses` in
+`carveOptions`) only the number of further losses is printed. With `htmlBlocks`
+the limit applies to each HTML block and to the remaining Markdown separately.
+Set `lint: true` to also print the engine's lint
 findings, such as a link to a fragment no heading defines:
 
 ```js
