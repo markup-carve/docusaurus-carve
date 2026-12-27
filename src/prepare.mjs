@@ -382,18 +382,31 @@ function targetRewriter({ source, file, outputFile, carveFiles }) {
     } catch {
       return target
     }
-    if (pathname.endsWith('.crv')) {
-      const mirrored = `${pathname.slice(0, -4)}.md${suffix}`
-      if (carveFiles.has(path.join(decoded.startsWith('/') ? source : directory, decoded))) return mirrored
-      // Docusaurus also looks up a bare path from the docs root.
-      return /^\.{0,2}\//.test(decoded) || !carveFiles.has(path.join(source, decoded)) ? target : `/${mirrored}`
+    const encode = (from, to) => path.relative(from, to).split(path.sep).map(encodeURIComponent).join('/')
+    const mirrored = (from, page) => `${encode(from, page).slice(0, -4)}.md${suffix}`
+    if (decoded.endsWith('/')) return target
+    const rooted = path.join(source, decoded)
+    if (decoded.startsWith('/')) return carveFiles.has(rooted) ? `/${mirrored(source, rooted)}` : target
+    const resolved = path.join(directory, decoded)
+    if (carveFiles.has(resolved)) return mirrored(directory, resolved)
+    // Docusaurus also looks up a bare path from the docs root.
+    if (!/^\.\.?\//.test(decoded) && carveFiles.has(rooted)) return `/${mirrored(source, rooted)}`
+    const markdown = /\.mdx?$/i.test(decoded)
+    // Docusaurus takes other links for a file only with an extension that is not .html; an image is always one.
+    if (type !== 'image' && !markdown && (!path.extname(decoded) || decoded.endsWith('.html'))) return target
+    if (!path.relative(source, resolved).startsWith(`..${path.sep}`)) {
+      // A path that leaves the docs and comes back names a directory the mirror does not have.
+      return path.relative(directory, resolved) === path.normalize(decoded) ? target : encode(directory, resolved) + suffix
     }
-    if (decoded.startsWith('/') || /\.mdx?$/i.test(decoded)) return target
-    // Docusaurus takes a link for a file only when it has another extension than .html; an image is always one.
-    if (type !== 'image' && (!path.extname(decoded) || decoded.endsWith('.html'))) return target
-    const asset = path.join(directory, decoded)
-    if (!path.relative(source, asset).startsWith(`..${path.sep}`) || !statSync(asset, { throwIfNoEntry: false })?.isFile()) return target
-    return path.relative(path.dirname(outputFile), asset).split(path.sep).map(encodeURIComponent).join('/') + suffix
+    return markdown || !isFile(resolved) ? target : encode(path.dirname(outputFile), resolved) + suffix
+  }
+}
+
+function isFile(file) {
+  try {
+    return statSync(file).isFile()
+  } catch {
+    return false
   }
 }
 

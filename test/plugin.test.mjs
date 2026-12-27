@@ -50,3 +50,17 @@ test('links to Carve pages and to files outside the docs work from the mirror', 
   assert.equal(path.join(mirror, 'sub', decodeURIComponent(logo)), path.join(siteDir, 'art', 'my logo.svg'))
   assert.match(markdown, /!\[In\]\(\.\.\/in\.png\) !\[Gone\]\(\.\.\/\.\.\/art\/gone\.svg\) !\[Bare\]\((?!\.\.\/\.\.\/art)/)
 })
+
+test('links that leave the docs and come back, and paths that cannot be probed, keep the build going', async () => {
+  const { siteDir, mirror } = await loadDocs({
+    'examples/demo.crv': '= Demo\n',
+    'docs/b.crv': '= B\n',
+    'docs/c.md': '# C\n',
+    'docs/in.png': '',
+    'docs/a.crv': `[1](../docs/b.crv#x) [2](../docs/c.md) ![3](../docs/in.png) [4](../docs/route) [8](v1.0/)\n\n[5](../examples/demo.crv)\n\n[6](../missing%00.pdf) [7](../${'x'.repeat(300)}.pdf)\n`,
+  })
+  const [first, , download, , probed] = (await readFile(path.join(mirror, 'a.md'), 'utf8')).split('\n')
+  assert.equal(first, '[1](b.md#x) [2](c.md) ![3](in.png) [4](../docs/route) [8](v1.0/)')
+  assert.equal(path.join(mirror, /\((.*)\)/.exec(download)[1]), path.join(siteDir, 'examples', 'demo.crv'))
+  assert.equal(probed, `[6](../missing%00.pdf) [7](../${'x'.repeat(300)}.pdf)`)
+})
