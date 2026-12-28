@@ -340,6 +340,7 @@ test('counts export losses past the engine cap instead of dropping them', async 
   assert.deepEqual(await run(includes(103) + losses(4)), { rules: 100, counts: ['3 more include diagnostics were not reported', '4 more export losses were not reported'] })
   await writeFile(path.join(root, 'deep.crv'), '====== Deep\n')
   assert.deepEqual(await run('{{ deep.crv @shift:+1 }}\n\n' + losses(2), { carveOptions: { maxLosses: 1 } }), { rules: 2, counts: ['1 more export loss was not reported'] })
+  assert.deepEqual(await run(includes(60) + losses(100), { carveOptions: { profile: 'minimal' } }), { rules: 160, counts: ['60 more export losses were not reported'] })
   assert.deepEqual(await run(losses(101) + includes(3)), { rules: 103, counts: ['1 more export loss was not reported'] })
 })
 
@@ -492,6 +493,8 @@ test('htmlBlocks links to a heading with the id Docusaurus gives it', async () =
   assert.deepEqual(await links(`${headings}{.note}\n[1](#Hello-World-2) [2](#My-ID) [3][ref] [4](#Hello-World)\n\n[ref]: #Hello-World\n`), ['#hello-world-1', '#custom', '#hello-world', '#hello-world'])
   const other = ['#nope-X', '#a(b)', '#%3Cp%3E', 'https://example.com/#Hello-World']
   assert.deepEqual(await links(`${headings}{.note}\n${other.map((href) => `[x](${href})`).join(' ')}\n`), other)
+  // Footnotes end the Markdown and can hold links of their own.
+  assert.deepEqual(await links(`${headings}t[^a] ^[in]\n\n{.note}\n[1](#Hello-World-2)\n\n[^a]: see \`[](#other)\`\n`), ['#hello-world-1'])
   // A heading inside the HTML keeps its Carve id.
   assert.deepEqual(await links('= A\n\n{.box}\n:::\n== Inner Head\n\n[x](#Inner-Head)\n:::\n\n== Inner Head\n'), ['#Inner-Head'])
   // With `maintainCase` Docusaurus keeps the capitals.

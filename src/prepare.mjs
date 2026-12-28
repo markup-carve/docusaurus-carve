@@ -138,6 +138,12 @@ function countUnresolved(node) {
   return Object.values(node).reduce((count, value) => count + countUnresolved(value), own)
 }
 
+/** Whether the writer reports an include as such; a profile that drops includes makes each one a loss of its own. */
+function reportsIncludes(registry, tree, markdownOptions) {
+  const { diagnostics } = registry.write('markdown', { ...tree, children: [{ type: 'include', path: 'x' }] }, { ...markdownOptions, strictLosses: false, maxLosses: 1 })
+  return diagnostics.some((diagnostic) => diagnostic.code === 'include-unresolved')
+}
+
 function rangeKey(diagnostic) {
   return `${diagnostic.file ?? ''}\0${diagnostic.range?.startOffset}\0${diagnostic.range?.endOffset}`
 }
@@ -247,7 +253,7 @@ export async function convertCarve(source, options = {}) {
     }
   }
   if (parsed.suppressedDiagnostics) warnings.push({ message: `${parsed.suppressedDiagnostics} more include diagnostics were not reported` })
-  suppressedLosses -= Math.max(0, unlistedIncludes)
+  if (suppressedLosses && unlistedIncludes > 0 && reportsIncludes(registry, tree, markdownOptions)) suppressedLosses -= unlistedIncludes
   if (suppressedLosses > 0) warnings.push({ message: `${suppressedLosses} more export ${suppressedLosses === 1 ? 'loss was' : 'losses were'} not reported` })
   options.onWarnings?.(warnings.map((warning) => ({ ...warning, file: warning.file ?? sourcePath })))
   // Docusaurus would take a missing title from the raw first heading, separators included.
@@ -381,18 +387,19 @@ async function mixedBody(carve, registry, tree, options, format, mdx, results, w
   const referenced = new Set(embedded.size ? definitionsOf(readers) : [])
   const remaining = children.filter((child) => !embedded.has(child) || referenced.has(child))
   const result = registry.write('markdown', { ...tree, children: remaining }, options.markdownOptions)
-  const targets = writtenFragments(registry, { ...tree, children: remaining }, [...fragments], compareMarkdown)
+  const targets = writtenFragments(registry, { ...tree, children: remaining }, [...fragments], compareMarkdown, nonce)
   const html = blocks.map((one) => registry.write('html', targets.size ? rewriteTargets(one, (href) => targets.get(href) ?? href) : one, htmlOptions))
   results.push(...html, result)
   return (mdx ? mdx(result.output) : result.output).replace(new RegExp(`^${nonce}(\\d+)$`, 'gm'), (_, index) => embedHtml(html[Number(index)].output.trim(), format))
 }
 
 /** Maps `#` destinations as the Markdown writer does for the headings of `tree`: from Carve's ids to those of Docusaurus. */
-function writtenFragments(registry, tree, fragments, markdownOptions) {
+function writtenFragments(registry, tree, fragments, markdownOptions, nonce) {
   if (!fragments.length) return new Map()
-  const links = { type: 'paragraph', children: fragments.map((href) => ({ type: 'link', href, children: [] })) }
-  const { output } = registry.write('markdown', { ...tree, children: [...tree.children, links] }, { ...markdownOptions, profile: undefined })
-  const written = [...output.slice(output.trimEnd().lastIndexOf('\n') + 1).matchAll(/\[\]\((#[^()]*)\)/g)].map((match) => match[1])
+  // The links come first, because the writer puts footnotes last.
+  const links = { type: 'paragraph', children: [{ type: 'text', value: nonce }, ...fragments.map((href) => ({ type: 'link', href, children: [] }))] }
+  const { output } = registry.write('markdown', { ...tree, children: [links, ...tree.children] }, { ...markdownOptions, profile: undefined })
+  const written = [...output.split('\n', 1)[0].matchAll(/\[\]\((#[^()]*)\)/g)].map((match) => match[1])
   return new Map(written.length === fragments.length ? fragments.map((href, index) => [href, written[index]]) : [])
 }
 
