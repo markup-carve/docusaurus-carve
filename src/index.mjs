@@ -29,10 +29,12 @@ async function applyCarvePatterns({ include, exclude }, sourcePath, mirrorPath, 
   const select = async (patterns, cwd, options) => new Set((await Globby(patterns, { cwd, ...options })).map((file) => path.posix.normalize(file)))
   const published = await select(include, mirrorPath, { ignore: exclude })
   const wanted = new Set()
-  for (const [index, pattern] of include.entries()) {
+  // Globby keeps the first of equal patterns.
+  const patterns = [...new Set(include)]
+  for (const [index, pattern] of patterns.entries()) {
     if (pattern.startsWith('!')) continue
     // As in Globby, a negated pattern takes from the patterns before it.
-    const ignore = [...exclude, ...include.slice(index + 1).filter((later) => later.startsWith('!')).map((later) => later.slice(1))]
+    const ignore = [...exclude, ...patterns.slice(index + 1).filter((later) => later.startsWith('!')).map((later) => later.slice(1))]
     const [mirrored, kept, sources, allowed] = await Promise.all([
       select(pattern, mirrorPath, { ignore }),
       select('**/*.crv', sourcePath, { dot: true, ignore: ignore.filter(namesCarve) }),
@@ -65,6 +67,7 @@ export default async function docusaurusCarve(context, options = {}) {
     lint: options.lint,
     htmlBlocks: options.htmlBlocks,
     markdownFormat: siteFormat === 'mdx' ? 'mdx' : 'md',
+    maintainCase: context.siteConfig?.markdown?.anchors?.maintainCase,
     includes: options.includes,
     includeRoot: options.includeRoot ? path.resolve(context.siteDir, options.includeRoot) : undefined,
   }

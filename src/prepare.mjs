@@ -85,13 +85,17 @@ function positionFinder(text) {
   }
 }
 
+const INCLUDE_BYTES = 8388608
+
 /** Drops the byte order mark of included files, which the engine counts in a section but not in a whole file. */
 function markless(resolve) {
   return (request) => {
     const answer = resolve(request)
     const { text } = answer
+    // The engine refuses a text over its cap by this length.
+    if (text === undefined || Buffer.byteLength(text) > INCLUDE_BYTES) return answer
     if (typeof text === 'string') return { ...answer, text: text.replace(/^\uFEFF/, '') }
-    return text?.[0] === 0xef && text[1] === 0xbb && text[2] === 0xbf ? { ...answer, text: text.subarray(3) } : answer
+    return text[0] === 0xef && text[1] === 0xbb && text[2] === 0xbf ? { ...answer, text: text.subarray(3) } : answer
   }
 }
 
@@ -125,6 +129,13 @@ function lintRules(lint) {
   const rules = Object.assign(Object.create(null), given)
   for (const rule of lint.enabledRules ?? []) if (!Object.hasOwn(rules, rule) || rules[rule] === 'off') rules[rule] = 'on'
   return rules
+}
+
+/** The includes left in a tree, each of which a writer reports as one loss. */
+function countUnresolved(node) {
+  if (!node || typeof node !== 'object') return 0
+  const own = node.type === 'include' && !node.children ? 1 : 0
+  return Object.values(node).reduce((count, value) => count + countUnresolved(value), own)
 }
 
 function rangeKey(diagnostic) {
@@ -215,7 +226,7 @@ export async function convertCarve(source, options = {}) {
   const mdx = format === 'mdx' ? await mdxSerializer() : undefined
   let body
   if (options.htmlBlocks) {
-    body = await mixedBody(carve, registry, bodyTree, { htmlOptions, markdownOptions }, format, mdx, results, warnings)
+    body = await mixedBody(carve, registry, bodyTree, { htmlOptions, markdownOptions, maintainCase: options.maintainCase }, format, mdx, results, warnings)
   } else {
     const result = registry.write('markdown', bodyTree, markdownOptions)
     results.push(result)
@@ -223,10 +234,9 @@ export async function convertCarve(source, options = {}) {
   }
   // A loss is something the Markdown the docs plugin reads no longer says. An include the
   // parse already reported is not reported again as the writer's include-unresolved loss.
-  const includeDiagnostics = parsed.diagnostics.filter((d) => d.code.startsWith('include-'))
-  const includeFailures = new Set(includeDiagnostics.map(rangeKey))
+  const includeFailures = new Set(parsed.diagnostics.filter((d) => d.code.startsWith('include-')).map(rangeKey))
   // Include failures the writer has not listed are in its suppressed count, though the parse reported them.
-  let unlistedIncludes = includeDiagnostics.length + parsed.suppressedDiagnostics
+  let unlistedIncludes = countUnresolved(tree)
   let suppressedLosses = 0
   for (const result of results) {
     suppressedLosses += result.suppressedDiagnostics
@@ -332,6 +342,7 @@ async function mixedBody(carve, registry, tree, options, format, mdx, results, w
   const definitionsOf = definitionLookup(tree.children)
   const nonce = `carvehtml${Math.random().toString(36).slice(2)}x`
   const blocks = []
+  const fragments = new Set()
   const embedded = new Set()
   const children = tree.children.map((child) => {
     if (KEEP_MARKDOWN.has(child.type) || NOTE_TYPES.has(child.type)) return child
@@ -360,28 +371,29 @@ async function mixedBody(carve, registry, tree, options, format, mdx, results, w
       })
       return child
     }
-    const fragments = outerFragments(one, html)
-    blocks.push({ one, fragments })
+    if (!options.maintainCase) for (const href of outerFragments(one, html)) fragments.add(href)
+    blocks.push(one)
     definitions.forEach((definition) => embedded.add(definition))
-    // The writer maps Carve's heading ids to those of Docusaurus; the links are read back below.
-    const links = fragments.map((href) => ({ type: 'link', href, children: [] }))
-    return { type: 'paragraph', children: [{ type: 'text', value: `${nonce}${blocks.length - 1}` }, ...links] }
+    return { type: 'paragraph', children: [{ type: 'text', value: `${nonce}${blocks.length - 1}` }] }
   })
   // The writer keeps a definition nothing refers to, so one only the HTML used is left out.
   const readers = children.filter((child) => child.type !== 'link_reference_definition' && child.type !== 'abbreviation_def')
   const referenced = new Set(embedded.size ? definitionsOf(readers) : [])
   const remaining = children.filter((child) => !embedded.has(child) || referenced.has(child))
   const result = registry.write('markdown', { ...tree, children: remaining }, options.markdownOptions)
-  const html = []
-  const output = result.output.replace(new RegExp(`^(${nonce}(\\d+))(.*)$`, 'gm'), (_, placeholder, index, links) => {
-    const { one, fragments } = blocks[Number(index)]
-    const written = [...links.matchAll(/\[\]\((#[^()]*)\)/g)].map((match) => match[1])
-    const targets = new Map(written.length === fragments.length ? fragments.map((href, link) => [href, written[link]]) : [])
-    html[index] = registry.write('html', targets.size ? rewriteTargets(one, (href) => targets.get(href) ?? href) : one, htmlOptions)
-    return placeholder
-  })
+  const targets = writtenFragments(registry, { ...tree, children: remaining }, [...fragments], compareMarkdown)
+  const html = blocks.map((one) => registry.write('html', targets.size ? rewriteTargets(one, (href) => targets.get(href) ?? href) : one, htmlOptions))
   results.push(...html, result)
-  return (mdx ? mdx(output) : output).replace(new RegExp(`^${nonce}(\\d+)$`, 'gm'), (_, index) => embedHtml(html[Number(index)].output.trim(), format))
+  return (mdx ? mdx(result.output) : result.output).replace(new RegExp(`^${nonce}(\\d+)$`, 'gm'), (_, index) => embedHtml(html[Number(index)].output.trim(), format))
+}
+
+/** Maps `#` destinations as the Markdown writer does for the headings of `tree`: from Carve's ids to those of Docusaurus. */
+function writtenFragments(registry, tree, fragments, markdownOptions) {
+  if (!fragments.length) return new Map()
+  const links = { type: 'paragraph', children: fragments.map((href) => ({ type: 'link', href, children: [] })) }
+  const { output } = registry.write('markdown', { ...tree, children: [...tree.children, links] }, { ...markdownOptions, profile: undefined })
+  const written = [...output.slice(output.trimEnd().lastIndexOf('\n') + 1).matchAll(/\[\]\((#[^()]*)\)/g)].map((match) => match[1])
+  return new Map(written.length === fragments.length ? fragments.map((href, index) => [href, written[index]]) : [])
 }
 
 /** The distinct `#` link destinations in a block that leave its `html`, but for those Markdown has to escape. */

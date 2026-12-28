@@ -338,6 +338,8 @@ test('counts export losses past the engine cap instead of dropping them', async 
   assert.deepEqual(await run(losses(5), { carveOptions: { maxLosses: 2 } }), { rules: 2, counts: ['3 more export losses were not reported'] })
   assert.deepEqual(await run(includes(103)), { rules: 100, counts: ['3 more include diagnostics were not reported'] })
   assert.deepEqual(await run(includes(103) + losses(4)), { rules: 100, counts: ['3 more include diagnostics were not reported', '4 more export losses were not reported'] })
+  await writeFile(path.join(root, 'deep.crv'), '====== Deep\n')
+  assert.deepEqual(await run('{{ deep.crv @shift:+1 }}\n\n' + losses(2), { carveOptions: { maxLosses: 1 } }), { rules: 2, counts: ['1 more export loss was not reported'] })
   assert.deepEqual(await run(losses(101) + includes(3)), { rules: 103, counts: ['1 more export loss was not reported'] })
 })
 
@@ -492,6 +494,11 @@ test('htmlBlocks links to a heading with the id Docusaurus gives it', async () =
   assert.deepEqual(await links(`${headings}{.note}\n${other.map((href) => `[x](${href})`).join(' ')}\n`), other)
   // A heading inside the HTML keeps its Carve id.
   assert.deepEqual(await links('= A\n\n{.box}\n:::\n== Inner Head\n\n[x](#Inner-Head)\n:::\n\n== Inner Head\n'), ['#Inner-Head'])
+  // With `maintainCase` Docusaurus keeps the capitals.
+  assert.deepEqual(await links('= A\n\n== Hello\n\n{.note}\n[Bad](#Hello)\n', { maintainCase: true }), ['#Hello'])
+  const lost = []
+  await convertCarve('= A\n\n== Hello\n\n{.note}\n[x](#Hello)\n', { htmlBlocks: true, carveOptions: { profile: 'minimal' }, onWarnings: (items) => lost.push(...items) })
+  assert.ok(lost.length > 0 && lost.every((warning) => warning.line), 'the search for the ids reports nothing')
   const mdx = await convertCarve('= A\n\n== Hello\n\n{.note}\n[Bad](#Hello)\n', { htmlBlocks: true })
   assert.match(mdx, /<a href=\\"#hello\\">Bad<\/a>/)
 })

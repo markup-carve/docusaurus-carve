@@ -49,6 +49,7 @@ test('a negated include pattern that names a Carve source leaves its page out', 
   for (const pattern of ['!**/private.crv', '!**/private.md', '!**/priv*.{md,crv}']) {
     assert.deepEqual(await include('**/*.md', pattern), ['plain', 'public'], pattern)
   }
+  assert.deepEqual(await include('**/*.md', '!**/private.crv', '**/*.md'), ['plain', 'public'])
   // A later pattern includes a page again, however the pages are named.
   assert.deepEqual(await include('**/*.md', '!**/private.crv', 'sub/*.md'), ['plain', 'public', 'sub/private'])
   assert.deepEqual(await include('**/*.md', '!**/private.md', 'sub/*.md'), ['plain', 'public', 'sub/private'])
