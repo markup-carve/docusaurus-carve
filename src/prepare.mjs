@@ -46,29 +46,79 @@ function splitOptions(carveOptions) {
   }
 }
 
-/** Line and column of a diagnostic's byte range, counted in the file it names, or in `source`. */
-function locate(carve, source, diagnostic, file) {
-  if (!diagnostic.range) return {}
-  let text = source
-  if (diagnostic.file !== undefined) {
-    try {
-      text = readFileSync(file, 'utf8')
-    } catch {
-      return {}
-    }
+/** Bytes between two entries of a file's list of character counts. */
+const COUNT_STEP = 256
+
+/**
+ * Finds the line and column of byte offsets in `text` as the engine's `positionOf` does, which reads the
+ * text from the start on every call.
+ */
+function positionFinder(text) {
+  const bytes = Buffer.from(text, 'utf8')
+  // A byte order mark takes no column.
+  const lineStarts = [text.startsWith('\uFEFF') ? 3 : 0]
+  const counts = []
+  let characters = 0
+  for (let at = 0; at < bytes.length; at++) {
+    if (at % COUNT_STEP === 0) counts.push(characters)
+    const byte = bytes[at]
+    if ((byte & 0xc0) !== 0x80) characters++
+    if (byte === 0x0a) lineStarts.push(at + 1)
   }
-  const offset = carve.stringOffsetOfByte(text, diagnostic.range.startOffset)
-  source = text
-  const before = source.slice(0, offset)
-  const line = before.split(/\r\n|\r|\n/).length
-  const column = offset - Math.max(before.lastIndexOf('\n'), before.lastIndexOf('\r')) 
-  return { line, column }
+  counts.push(characters)
+  const charactersBefore = (offset) => {
+    const step = Math.floor(offset / COUNT_STEP)
+    let count = counts[step]
+    for (let at = step * COUNT_STEP; at < offset; at++) if ((bytes[at] & 0xc0) !== 0x80) count++
+    return count
+  }
+  return (startOffset) => {
+    const offset = Math.max(lineStarts[0], Math.min(startOffset, bytes.length))
+    let line = 0
+    let end = lineStarts.length
+    while (end - line > 1) {
+      const middle = (line + end) >> 1
+      if (lineStarts[middle] <= offset) line = middle
+      else end = middle
+    }
+    return { line: line + 1, column: charactersBefore(offset) - charactersBefore(lineStarts[line]) + 1 }
+  }
 }
 
-function warningOf(carve, source, diagnostic, includeRoot) {
-  const file = diagnostic.file === undefined ? undefined : includeRoot ? path.resolve(includeRoot, diagnostic.file) : diagnostic.file
-  const at = locate(carve, source, diagnostic, file)
-  return { message: diagnostic.message, rule: diagnostic.code, severity: diagnostic.severity, ...at, ...(file ? { file } : {}) }
+const INCLUDE_BYTES = 8388608
+
+/** Drops the byte order mark of included files, which the engine counts in a section but not in a whole file. */
+function markless(resolve) {
+  return (request) => {
+    const answer = resolve(request)
+    const { text } = answer
+    // The engine refuses a text over its cap by this length.
+    if (text === undefined || Buffer.byteLength(text) > INCLUDE_BYTES) return answer
+    if (typeof text === 'string') return { ...answer, text: text.replace(/^\uFEFF/, '') }
+    return text[0] === 0xef && text[1] === 0xbb && text[2] === 0xbf ? { ...answer, text: text.subarray(3) } : answer
+  }
+}
+
+/** Turns the engine's diagnostics for a page into warnings, reading the page and each included file once. */
+function warningReader(source, includeRoot) {
+  const finders = new Map()
+  const finderOf = (file) => {
+    if (!finders.has(file)) {
+      let finder
+      try {
+        finder = positionFinder(file === undefined ? source : readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
+      } catch {
+        finder = () => ({})
+      }
+      finders.set(file, finder)
+    }
+    return finders.get(file)
+  }
+  return (diagnostic) => {
+    const file = diagnostic.file === undefined ? undefined : includeRoot ? path.resolve(includeRoot, diagnostic.file) : diagnostic.file
+    const at = diagnostic.range ? finderOf(file)(diagnostic.range.startOffset) : {}
+    return { message: diagnostic.message, rule: diagnostic.code, severity: diagnostic.severity, ...at, ...(file ? { file } : {}) }
+  }
 }
 
 // A malformed map or value is left for the engine to reject, never dropped here.
@@ -81,12 +131,34 @@ function lintRules(lint) {
   return rules
 }
 
+/** The includes left in a tree, each of which a writer reports as one loss. */
+function countUnresolved(node) {
+  if (!node || typeof node !== 'object') return 0
+  const own = node.type === 'include' && !node.children ? 1 : 0
+  return Object.values(node).reduce((count, value) => count + countUnresolved(value), own)
+}
+
+/** Whether the writer reports an include as such; a profile that drops includes makes each one a loss of its own. */
+function reportsIncludes(registry, tree, markdownOptions) {
+  const { diagnostics } = registry.write('markdown', { ...tree, children: [{ type: 'include', path: 'x' }] }, { ...markdownOptions, strictLosses: false, maxLosses: 1 })
+  return diagnostics.some((diagnostic) => diagnostic.code === 'include-unresolved')
+}
+
 function rangeKey(diagnostic) {
   return `${diagnostic.file ?? ''}\0${diagnostic.range?.startOffset}\0${diagnostic.range?.endOffset}`
 }
 
+/** Docusaurus reads a signed `-.5` and an overflowing `1e400` as strings, where the `yaml` package reads numbers. */
+function keepHostString(_, node) {
+  if (typeof node.value !== 'number' || node.tag) return
+  if (/^[-+]\.\d/.test(node.source) || (Math.abs(node.value) === Infinity && /\d[.e]/i.test(node.source))) node.value = node.source
+}
+
+/** Makes the `yaml` package quote strings such as `-0o12`, which Docusaurus reads as octal numbers. */
+const HOST_OCTAL = { tag: 'tag:yaml.org,2002:int', default: true, test: /^[-+]?0o[0-7]+$/, resolve: Number }
+
 export async function convertCarve(source, options = {}) {
-  const [carve, { fileSystemResolver }, { parse: parseToml }, { parse: parseYaml, parseDocument: parseYamlDocument, stringify: stringifyYaml }] = await Promise.all([
+  const [carve, { fileSystemResolver }, { parse: parseToml }, { parse: parseYaml, parseDocument: parseYamlDocument, visit: visitYaml, stringify: stringifyYaml }] = await Promise.all([
     import('@markup-carve/carve'), import('@markup-carve/carve/node'), import('smol-toml'), import('yaml'),
   ])
   const { parseOptions, htmlOptions, markdownOptions } = splitOptions(options.carveOptions ?? {})
@@ -100,11 +172,12 @@ export async function convertCarve(source, options = {}) {
       throw new Error(`docusaurus-carve: includeRoot must be an absolute path, got ${JSON.stringify(options.includeRoot)}`)
     }
     includeRoot = options.includeRoot ?? path.dirname(sourcePath)
-    includes = { resolver: fileSystemResolver(includeRoot), file: path.relative(includeRoot, sourcePath).split(path.sep).join('/') }
+    includes = { resolver: markless(fileSystemResolver(includeRoot)), file: path.relative(includeRoot, sourcePath).split(path.sep).join('/') }
   }
   const parsed = carve.parseWithDiagnostics(source, { ...parseOptions, ...(includes ? { includes } : {}), positions: true })
   const tree = parsed.tree
-  const warnings = parsed.diagnostics.map((diagnostic) => warningOf(carve, source, diagnostic, includeRoot))
+  const warningOf = warningReader(source, includeRoot)
+  const warnings = parsed.diagnostics.map((diagnostic) => warningOf(diagnostic))
   // Only a block on line 1 is page frontmatter (C2-B-161, C2-B-233); a later typed block is document metadata (C2-B-232).
   const first = tree.children[0]
   const frontmatter = first?.type === 'frontmatter' && first.pos?.startLine === 1 ? first : undefined
@@ -117,7 +190,7 @@ export async function convertCarve(source, options = {}) {
     for (const finding of findings) {
       // A rule the site turned on reports even when the engine grades it a hint.
       if (finding.severity === 'hint' && !lint.hints && rules[finding.code] !== 'on') continue
-      const warning = warningOf(carve, source, finding, includeRoot)
+      const warning = warningOf(finding)
       if (!reported.has(`${warning.rule}\0${warning.message}`)) warnings.push(warning)
     }
   }
@@ -130,7 +203,10 @@ export async function convertCarve(source, options = {}) {
     if (frontmatterFormat === 'yaml') {
       const parsedYaml = parseYamlDocument(content)
       data = parsedYaml.contents === null ? {} : parseYaml(content)
-      if (parsedYaml.contents !== null) yamlDocument = parsedYaml
+      if (parsedYaml.contents !== null) {
+        visitYaml(parsedYaml, { Scalar: keepHostString })
+        yamlDocument = parsedYaml
+      }
     }
     else if (frontmatterFormat === 'toml') data = parseToml(content)
     else if (frontmatterFormat === 'json') data = content.trim() === '' ? {} : JSON.parse(content)
@@ -145,6 +221,7 @@ export async function convertCarve(source, options = {}) {
     options.onWarnings?.(warnings.map((warning) => ({ ...warning, file: warning.file ?? sourcePath })))
     throw new MarkdownWriterUnavailableError()
   }
+  if (includes) options.onIncludes?.(carve.includeDependencies(tree).flatMap(({ file }) => file === undefined ? [] : [path.resolve(includeRoot, file)]))
   // The frontmatter is written once, normalized, below.
   const children = tree.children.filter((child) => child.type !== 'frontmatter')
   const bodyTree = { ...tree, children: options.rewriteTarget ? rewriteTargets(children, options.rewriteTarget) : children }
@@ -155,7 +232,7 @@ export async function convertCarve(source, options = {}) {
   const mdx = format === 'mdx' ? await mdxSerializer() : undefined
   let body
   if (options.htmlBlocks) {
-    body = await mixedBody(carve, registry, bodyTree, { htmlOptions, markdownOptions }, format, mdx, results, warnings)
+    body = await mixedBody(carve, registry, bodyTree, { htmlOptions, markdownOptions, maintainCase: options.maintainCase }, format, mdx, results, warnings)
   } else {
     const result = registry.write('markdown', bodyTree, markdownOptions)
     results.push(result)
@@ -164,13 +241,20 @@ export async function convertCarve(source, options = {}) {
   // A loss is something the Markdown the docs plugin reads no longer says. An include the
   // parse already reported is not reported again as the writer's include-unresolved loss.
   const includeFailures = new Set(parsed.diagnostics.filter((d) => d.code.startsWith('include-')).map(rangeKey))
+  // Include failures the writer has not listed are in its suppressed count, though the parse reported them.
+  let unlistedIncludes = countUnresolved(tree)
+  let suppressedLosses = 0
   for (const result of results) {
+    suppressedLosses += result.suppressedDiagnostics
     for (const diagnostic of result.diagnostics) {
+      if (diagnostic.code === 'include-unresolved') unlistedIncludes--
       if (diagnostic.code === 'include-unresolved' && includeFailures.has(rangeKey(diagnostic))) continue
-      warnings.push(warningOf(carve, source, diagnostic, includeRoot))
+      warnings.push(warningOf(diagnostic))
     }
   }
   if (parsed.suppressedDiagnostics) warnings.push({ message: `${parsed.suppressedDiagnostics} more include diagnostics were not reported` })
+  if (suppressedLosses && unlistedIncludes > 0 && reportsIncludes(registry, tree, markdownOptions)) suppressedLosses -= unlistedIncludes
+  if (suppressedLosses > 0) warnings.push({ message: `${suppressedLosses} more export ${suppressedLosses === 1 ? 'loss was' : 'losses were'} not reported` })
   options.onWarnings?.(warnings.map((warning) => ({ ...warning, file: warning.file ?? sourcePath })))
   // Docusaurus would take a missing title from the raw first heading, separators included.
   const heading = data?.title === undefined ? mdx?.title : undefined
@@ -183,7 +267,7 @@ export async function convertCarve(source, options = {}) {
   if (!data) return body
   // A YAML document keeps the author's quotes, so the host reads the types it was given.
   // In converted data, strings the host would read as a date or a number are quoted.
-  const yaml = yamlDocument?.toString() ?? stringifyYaml(data, { version: '1.1', customTags: ['intOct'] })
+  const yaml = yamlDocument?.toString() ?? stringifyYaml(data, { version: '1.1', customTags: [HOST_OCTAL] })
   return `---\n${yaml.replace(/\n$/, '')}\n---\n\n${body}`
 }
 
@@ -264,6 +348,7 @@ async function mixedBody(carve, registry, tree, options, format, mdx, results, w
   const definitionsOf = definitionLookup(tree.children)
   const nonce = `carvehtml${Math.random().toString(36).slice(2)}x`
   const blocks = []
+  const fragments = new Set()
   const embedded = new Set()
   const children = tree.children.map((child) => {
     if (KEEP_MARKDOWN.has(child.type) || NOTE_TYPES.has(child.type)) return child
@@ -292,9 +377,8 @@ async function mixedBody(carve, registry, tree, options, format, mdx, results, w
       })
       return child
     }
-    const result = registry.write('html', one, htmlOptions)
-    results.push(result)
-    blocks.push(result.output.trim())
+    if (!options.maintainCase) for (const href of outerFragments(one, html)) fragments.add(href)
+    blocks.push(one)
     definitions.forEach((definition) => embedded.add(definition))
     return { type: 'paragraph', children: [{ type: 'text', value: `${nonce}${blocks.length - 1}` }] }
   })
@@ -303,8 +387,31 @@ async function mixedBody(carve, registry, tree, options, format, mdx, results, w
   const referenced = new Set(embedded.size ? definitionsOf(readers) : [])
   const remaining = children.filter((child) => !embedded.has(child) || referenced.has(child))
   const result = registry.write('markdown', { ...tree, children: remaining }, options.markdownOptions)
-  results.push(result)
-  return (mdx ? mdx(result.output) : result.output).replace(new RegExp(`^${nonce}(\\d+)$`, 'gm'), (_, index) => embedHtml(blocks[Number(index)], format))
+  const targets = writtenFragments(registry, { ...tree, children: remaining }, [...fragments], compareMarkdown, nonce)
+  const html = blocks.map((one) => registry.write('html', targets.size ? rewriteTargets(one, (href) => targets.get(href) ?? href) : one, htmlOptions))
+  results.push(...html, result)
+  return (mdx ? mdx(result.output) : result.output).replace(new RegExp(`^${nonce}(\\d+)$`, 'gm'), (_, index) => embedHtml(html[Number(index)].output.trim(), format))
+}
+
+/** Maps `#` destinations as the Markdown writer does for the headings of `tree`: from Carve's ids to those of Docusaurus. */
+function writtenFragments(registry, tree, fragments, markdownOptions, nonce) {
+  if (!fragments.length) return new Map()
+  // The links come first, because the writer puts footnotes last.
+  const links = { type: 'paragraph', children: [{ type: 'text', value: nonce }, ...fragments.map((href) => ({ type: 'link', href, children: [] }))] }
+  const { output } = registry.write('markdown', { ...tree, children: [links, ...tree.children] }, { ...markdownOptions, profile: undefined })
+  const written = [...output.split('\n', 1)[0].matchAll(/\[\]\((#[^()]*)\)/g)].map((match) => match[1])
+  return new Map(written.length === fragments.length ? fragments.map((href, index) => [href, written[index]]) : [])
+}
+
+/** The distinct `#` link destinations in a block that leave its `html`, but for those Markdown has to escape. */
+function outerFragments(tree, html) {
+  const found = new Set()
+  const ids = new Set(Array.from(html.matchAll(/ id="([^"]*)"/g), (match) => `#${match[1]}`))
+  rewriteTargets(tree, (href, type) => {
+    if (type === 'link' && /^#[^\\()<>|&"\s]+$/.test(href) && !ids.has(href)) found.add(href)
+    return href
+  })
+  return [...found]
 }
 
 /** Finds the document's definitions a block refers to, directly or through a footnote. */
@@ -405,6 +512,23 @@ function targetRewriter({ source, file, outputFile, carveFiles }) {
   }
 }
 
+/**
+ * A remark plugin for the ordinary pages, which are copied unchanged: images and links to files outside the docs
+ * are found from the page's source, not from its copy in the mirror. `isCarve` tells the pages Carve wrote.
+ */
+export function sourceTargets({ source, output, isCarve }) {
+  return () => (tree, page) => {
+    const relative = path.relative(output, page.path)
+    if (relative.startsWith('..') || path.isAbsolute(relative) || isCarve(posixPath(relative))) return
+    const rewrite = targetRewriter({ source, file: path.join(source, relative), outputFile: page.path, carveFiles: new Set() })
+    const visit = (node) => {
+      if (node.url && (node.type === 'image' || node.type === 'link')) node.url = rewrite(node.url, node.type)
+      node.children?.forEach(visit)
+    }
+    visit(tree)
+  }
+}
+
 function isFile(file) {
   try {
     return statSync(file).isFile()
@@ -444,6 +568,7 @@ export async function prepareDocs(sourceDir, outputDir, options = {}) {
   /** Each mirror page and its Carve source, both relative to the docs. */
   const pages = new Map()
   const warnings = []
+  const includes = new Set()
   for (const file of carveFiles) {
     const markdownFile = file.slice(0, -4) + '.md'
     if (files.includes(markdownFile)) {
@@ -457,10 +582,11 @@ export async function prepareDocs(sourceDir, outputDir, options = {}) {
       includeRoot: options.includeRoot ?? source,
       rewriteTarget: targetRewriter({ source, file: sourceFile, outputFile: markdownFile, carveFiles: carveSources }),
       onWarnings(items) { warnings.push(...items) },
+      onIncludes(items) { items.forEach((item) => includes.add(item)) },
     })
     await writeFile(markdownFile, converted)
     await rm(file)
     pages.set(posixPath(path.relative(output, markdownFile)), posixPath(relative))
   }
-  return { source, output, converted: carveFiles.length, warnings, pages }
+  return { source, output, converted: carveFiles.length, warnings, pages, includes: [...includes] }
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
+import fs from 'node:fs'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -142,6 +143,22 @@ test('lints during prepare only when asked, and reports an include failure once'
     'Link to "#zzz" matches no id in this document, so the link goes nowhere. [broken-fragment-link] (shared.crv, line 1, column 5)',
     'Link to "#zzz" matches no id in this document, so the link goes nowhere. [broken-fragment-link] (shared.crv, line 1, column 5)',
   ])
+})
+
+test('counts warning columns in characters, as the engine does', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'docusaurus-carve-columns-'))
+  await writeFile(path.join(root, 'bom.crv'), '\uFEFF🦊 [go](#missing)\n')
+  const at = async (source) => {
+    const warnings = []
+    await convertCarve(source, { lint: true, sourcePath: path.join(root, 'page.crv'), onWarnings: (items) => warnings.push(...items) })
+    return warnings.map(({ line, column }) => [line, column])
+  }
+  assert.deepEqual(await at('Hé\r\n\r\n🦊 [go](#missing)\r\n'), [[3, 3]])
+  assert.deepEqual(await at('\uFEFF🦊 [go](#missing)\n'), [[1, 3]])
+  assert.deepEqual(await at('a\rb [go](#missing)\n'), [[1, 5]])
+  assert.deepEqual(await at('{{ bom.crv }}\n'), [[1, 3]])
+  await writeFile(path.join(root, 'section.crv'), '\uFEFF= A\n\n[x](javascript:x)\n')
+  for (const include of ['section.crv', 'section.crv#A']) assert.deepEqual(await at(`{{ ${include} }}\n`), [[3, 1]], include)
 })
 
 test('htmlBlocks is off by default', async () => {
@@ -307,6 +324,26 @@ test('counts include diagnostics past the engine cap instead of dropping them', 
   assert.ok(warnings.some((warning) => warning.message === '3 more include diagnostics were not reported'))
 })
 
+test('counts export losses past the engine cap instead of dropping them', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'docusaurus-carve-loss-cap-'))
+  const run = async (source, options) => {
+    const warnings = []
+    await convertCarve(source, { sourcePath: path.join(root, 'page.crv'), ...options, onWarnings: (items) => warnings.push(...items) })
+    return { rules: warnings.filter((warning) => warning.rule).length, counts: warnings.filter((warning) => !warning.rule).map((warning) => warning.message) }
+  }
+  const losses = (count) => '{.a}\nx\n\n'.repeat(count)
+  const includes = (count) => '{{ missing.crv }}\n\n'.repeat(count)
+  assert.deepEqual(await run(losses(100)), { rules: 100, counts: [] })
+  assert.deepEqual(await run(losses(101)), { rules: 100, counts: ['1 more export loss was not reported'] })
+  assert.deepEqual(await run(losses(5), { carveOptions: { maxLosses: 2 } }), { rules: 2, counts: ['3 more export losses were not reported'] })
+  assert.deepEqual(await run(includes(103)), { rules: 100, counts: ['3 more include diagnostics were not reported'] })
+  assert.deepEqual(await run(includes(103) + losses(4)), { rules: 100, counts: ['3 more include diagnostics were not reported', '4 more export losses were not reported'] })
+  await writeFile(path.join(root, 'deep.crv'), '====== Deep\n')
+  assert.deepEqual(await run('{{ deep.crv @shift:+1 }}\n\n' + losses(2), { carveOptions: { maxLosses: 1 } }), { rules: 2, counts: ['1 more export loss was not reported'] })
+  assert.deepEqual(await run(includes(60) + losses(100), { carveOptions: { profile: 'minimal' } }), { rules: 160, counts: ['60 more export losses were not reported'] })
+  assert.deepEqual(await run(losses(101) + includes(3)), { rules: 103, counts: ['1 more export loss was not reported'] })
+})
+
 test('a page that opens with a thematic break is not read as frontmatter', async () => {
   const source = '***\n\ndraft: true\n\n***\n\nHello\n'
   for (const options of [{}, { markdownFormat: 'md' }, { htmlBlocks: true }]) {
@@ -380,7 +417,7 @@ test('a page format in frontmatter wins over the site format', async () => {
 })
 
 test('frontmatter strings that look like dates or numbers stay strings', async () => {
-  const strings = { title: '2025-01-02', time: '2025-01-02T10:00:00Z', octal: '0o12', binary: '0b11' }
+  const strings = { title: '2025-01-02', time: '2025-01-02T10:00:00Z', octal: '0o12', signed: '-0o12', half: '-.5', binary: '0b11' }
   const yaml = Object.entries(strings).map(([key, value]) => `${key}: "${value}"\n`).join('')
   for (const source of [`---\n${yaml}---\n\nx\n`, `--- json\n${JSON.stringify(strings)}\n---\n\nx\n`]) {
     assert.deepEqual((await hostRead(await convertCarve(source))).frontMatter, strings)
@@ -396,6 +433,15 @@ test('YAML frontmatter reaches Docusaurus with the types the author wrote', asyn
   const dashes = await hostRead(await convertCarve('---\n---foo: test\ndraft: true\n---\n\nx\n'))
   assert.deepEqual(dashes.frontMatter, { '---foo': 'test', draft: true })
   await assert.rejects(() => convertCarve('---\n2025-01-02\n---\n\nx\n'), /must be a mapping/)
+})
+
+test('unquoted YAML numbers mean what Docusaurus reads in them', async () => {
+  for (const value of ['-.5', '+.5', '-.5e3', '1e400', '-1.5E+400', '.5', '-0.5', '1.50', '1e3', '-.inf', '0o12', '-0o12', '1_000', '!!float 1.5']) {
+    for (const yaml of [`title: ${value} # note`, `a: [${value}]`, `${value}: x`]) {
+      const page = `---\n${yaml}\n---\n\nx\n`
+      assert.deepEqual((await hostRead(await convertCarve(page))).frontMatter, (await hostRead(page)).frontMatter, yaml)
+    }
+  }
 })
 
 test('strictLosses counts the losses of the page, not of the htmlBlocks comparison', async () => {
@@ -435,4 +481,54 @@ test('htmlBlocks warns about a footnote only when the block loses something', as
   }
   assert.deepEqual(await rules('Plain[^a].\n\n[^a]: See [^b].\n\n[^b]: Two.\n'), [])
   assert.ok((await rules('{.note}\nPlain[^a].\n\n[^a]: One.\n')).includes('html-block-footnote'))
+})
+
+test('htmlBlocks links to a heading with the id Docusaurus gives it', async () => {
+  const links = async (source, options) => {
+    const markdown = await convertCarve(source, { htmlBlocks: true, markdownFormat: 'md', ...options })
+    return [...markdown.matchAll(/href="([^"]*)"/g)].map((match) => match[1])
+  }
+  assert.deepEqual(await links('= A\n\n== Hello\n\n{.note}\n[Bad](#Hello)\n'), ['#hello'])
+  const headings = '= A\n\n== Hello World\n\n== Hello World\n\n{#My-ID}\n== Custom\n\n'
+  assert.deepEqual(await links(`${headings}{.note}\n[1](#Hello-World-2) [2](#My-ID) [3][ref] [4](#Hello-World)\n\n[ref]: #Hello-World\n`), ['#hello-world-1', '#custom', '#hello-world', '#hello-world'])
+  const other = ['#nope-X', '#a(b)', '#%3Cp%3E', 'https://example.com/#Hello-World']
+  assert.deepEqual(await links(`${headings}{.note}\n${other.map((href) => `[x](${href})`).join(' ')}\n`), other)
+  // Footnotes end the Markdown and can hold links of their own.
+  assert.deepEqual(await links(`${headings}t[^a] ^[in]\n\n{.note}\n[1](#Hello-World-2)\n\n[^a]: see \`[](#other)\`\n`), ['#hello-world-1'])
+  // A heading inside the HTML keeps its Carve id.
+  assert.deepEqual(await links('= A\n\n{.box}\n:::\n== Inner Head\n\n[x](#Inner-Head)\n:::\n\n== Inner Head\n'), ['#Inner-Head'])
+  // With `maintainCase` Docusaurus keeps the capitals.
+  assert.deepEqual(await links('= A\n\n== Hello\n\n{.note}\n[Bad](#Hello)\n', { maintainCase: true }), ['#Hello'])
+  const lost = []
+  await convertCarve('= A\n\n== Hello\n\n{.note}\n[x](#Hello)\n', { htmlBlocks: true, carveOptions: { profile: 'minimal' }, onWarnings: (items) => lost.push(...items) })
+  assert.ok(lost.length > 0 && lost.every((warning) => warning.line), 'the search for the ids reports nothing')
+  const mdx = await convertCarve('= A\n\n== Hello\n\n{.note}\n[Bad](#Hello)\n', { htmlBlocks: true })
+  assert.match(mdx, /<a href=\\"#hello\\">Bad<\/a>/)
+})
+
+test('counts positions as the engine does', async () => {
+  const { positionOf } = await import('@markup-carve/carve')
+  const link = '[x](#missing)'
+  for (const text of [`\uFEFF${link}\n`, `= A\n\n😀 ${link}\r\n\r\nä ${link} ${link}\n\n`, `= A\r\r€😀 ${link}\r\r`, `${'é😀 '.repeat(300)}${link} `.repeat(3)]) {
+    const expected = [...text.matchAll(/\[x\]/g)].map((match) => positionOf(text, Buffer.byteLength(text.slice(0, match.index))))
+    let warnings = []
+    await convertCarve(text, { lint: true, onWarnings: (items) => { warnings = items } })
+    assert.deepEqual(warnings.map(({ line, column }) => ({ line, column })), expected)
+  }
+})
+
+test('reads an included file once to place its warnings', async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), 'docusaurus-carve-positions-'))
+  await writeFile(path.join(root, 'part.crv'), '[x](#missing)\n\n'.repeat(20))
+  const count = async (source) => {
+    const read = t.mock.method(fs, 'readFileSync')
+    syncBuiltinESMExports()
+    let warnings = []
+    await convertCarve(source, { lint: true, sourcePath: path.join(root, 'page.crv'), onWarnings: (items) => { warnings = items } })
+    const calls = read.mock.calls.filter((call) => String(call.arguments[0]).endsWith('part.crv')).length
+    read.mock.restore()
+    syncBuiltinESMExports()
+    return { calls, warnings: warnings.length }
+  }
+  assert.deepEqual(await count('= A\n\n{{ part.crv }}\n'), { calls: 1, warnings: 20 })
 })

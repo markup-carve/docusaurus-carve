@@ -40,11 +40,14 @@ files:
 - An `exclude` pattern may name a Carve page as `.crv` or `.md`. A page excluded
   as `.crv` is left out of the mirror. Spell the extension out: `private.c*` does
   not count as naming a Carve page.
-- `include` patterns, also those with `!`, have to name a Carve page as `.md`.
+- An `include` pattern with `!` may name a Carve page as `.crv` or `.md` as well.
+  Other `include` patterns have to name it as `.md`; the build stops when one
+  names a Carve page as `.crv` and no other pattern includes the page.
 - A link from one `.crv` page to another may end in `.crv` or `.md`.
 - An image or linked file outside the docs directory is found relative to the
-  page. Ordinary `.md` and `.mdx` pages are copied unchanged; from them, reach
-  such a file with Docusaurus' `@site/` alias.
+  page, in `.crv`, `.md` and `.mdx` pages. An `import` or `require()` in an
+  `.mdx` page is not mapped; from there, reach a file outside the docs directory
+  with Docusaurus' `@site/` alias.
 - `editUrl` points at the source file.
 
 The mirror follows the site's `markdown.format`. With the default `mdx`,
@@ -80,6 +83,11 @@ to each document and cannot escape the configured docs directory. Set
 `includes: false` to leave directives literal, or set `includeRoot` to another
 absolute containment root; a relative `includeRoot` is refused.
 
+`docusaurus start` refreshes the pages when any file in the docs directory
+changes, images and included files among them, and when a file they include from
+outside it changes. Docusaurus reads the list of files to watch once, so restart
+it after a page starts to include another file from outside the docs directory.
+
 A directive can take one named region of a file instead of the whole file. In
 a Carve file the region sits between `%% #region intro` and `%% #endregion`. A
 source file can be included as a code block, with region markers in its own
@@ -97,7 +105,10 @@ line each, with the rule id and the file, line and column. Include problems
 carry the Carve 0.2 codes `include-not-found`, `include-outside-root` and
 `include-unreadable`. A loss is something
 the generated Markdown no longer says, such as a link whose `javascript:`
-destination was blanked. Set `lint: true` to also print the engine's lint
+destination was blanked. After the first 100 losses of a page (`maxLosses` in
+`carveOptions`) only the number of further losses is printed. With `htmlBlocks`
+the limit applies to each HTML block and to the remaining Markdown separately.
+Set `lint: true` to also print the engine's lint
 findings, such as a link to a fragment no heading defines:
 
 ```js
@@ -163,9 +174,10 @@ links keep working. Two limits:
   as `html-block-footnote`.
 - A block holding a site-relative link or image (`other.md`, `./logo.png`,
   `/docs/x`) stays Markdown, because Docusaurus resolves those only in
-  Markdown; reported as `html-block-relative-link`. Absolute URLs and `#`
-  fragments are fine, so a captioned figure keeps its caption when its image
-  is a full URL.
+  Markdown; reported as `html-block-relative-link`. Absolute URLs are fine, so
+  a captioned figure keeps its caption when its image is a full URL. So are `#`
+  fragments; one that names a heading is written with the id Docusaurus gives
+  that heading.
 
 With the default `mdx` format the HTML is embedded through
 `dangerouslySetInnerHTML`; with `markdown.format: 'md'` or `'detect'` it is a
