@@ -85,6 +85,16 @@ function positionFinder(text) {
   }
 }
 
+/** Drops the byte order mark of included files, which the engine counts in a section but not in a whole file. */
+function markless(resolve) {
+  return (request) => {
+    const answer = resolve(request)
+    const { text } = answer
+    if (typeof text === 'string') return { ...answer, text: text.replace(/^\uFEFF/, '') }
+    return text?.[0] === 0xef && text[1] === 0xbb && text[2] === 0xbf ? { ...answer, text: text.subarray(3) } : answer
+  }
+}
+
 /** Turns the engine's diagnostics for a page into warnings, reading the page and each included file once. */
 function warningReader(source, includeRoot) {
   const finders = new Map()
@@ -92,7 +102,6 @@ function warningReader(source, includeRoot) {
     if (!finders.has(file)) {
       let finder
       try {
-        // The engine counts an included file without its byte order mark.
         finder = positionFinder(file === undefined ? source : readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
       } catch {
         finder = () => ({})
@@ -146,7 +155,7 @@ export async function convertCarve(source, options = {}) {
       throw new Error(`docusaurus-carve: includeRoot must be an absolute path, got ${JSON.stringify(options.includeRoot)}`)
     }
     includeRoot = options.includeRoot ?? path.dirname(sourcePath)
-    includes = { resolver: fileSystemResolver(includeRoot), file: path.relative(includeRoot, sourcePath).split(path.sep).join('/') }
+    includes = { resolver: markless(fileSystemResolver(includeRoot)), file: path.relative(includeRoot, sourcePath).split(path.sep).join('/') }
   }
   const parsed = carve.parseWithDiagnostics(source, { ...parseOptions, ...(includes ? { includes } : {}), positions: true })
   const tree = parsed.tree

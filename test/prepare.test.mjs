@@ -157,6 +157,8 @@ test('counts warning columns in characters, as the engine does', async () => {
   assert.deepEqual(await at('\uFEFF🦊 [go](#missing)\n'), [[1, 3]])
   assert.deepEqual(await at('a\rb [go](#missing)\n'), [[1, 5]])
   assert.deepEqual(await at('{{ bom.crv }}\n'), [[1, 3]])
+  await writeFile(path.join(root, 'section.crv'), '\uFEFF= A\n\n[x](javascript:x)\n')
+  for (const include of ['section.crv', 'section.crv#A']) assert.deepEqual(await at(`{{ ${include} }}\n`), [[3, 1]], include)
 })
 
 test('htmlBlocks is off by default', async () => {
