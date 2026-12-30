@@ -8,8 +8,8 @@ require('@markup-carve/carve-grammars/prism/carve.js')
 globalThis.Prism = previous
 
 // prism-react-renderer themes color a token only by a type they list. These are
-// types the themes know, added after a token's own so the theme can color it.
-const ALIASES = {
+// listed types, put before a token's own so that a theme's own color still wins.
+const SUBSTITUTES = {
   title: ['tag'],
   'definition-term': ['tag'],
   caption: ['comment'],
@@ -23,20 +23,12 @@ const ALIASES = {
   escape: ['constant'],
   id: ['function'],
   error: ['deleted'],
-  list: ['function'],
-  'nested-list': ['function'],
-  'letter-list-marker': ['function'],
-  'plus-attach': ['function'],
-  'thematic-break': ['comment'],
+  bullet: ['punctuation'],
   'table-boundary': ['comment'],
   'table-header': ['function'],
   'table-alignment': ['constant'],
-  'table-operator': ['constant'],
   'table-span': ['tag'],
   'table-continuation-marker': ['inserted'],
-}
-// Types some themes do list: the substitute goes first, so their own color wins.
-const FALLBACKS = {
   'attr-value': ['string'],
   'class-name': ['tag'],
   url: ['constant'],
@@ -44,14 +36,14 @@ const FALLBACKS = {
   atrule: ['function'],
 }
 
+// Docusaurus compiles array spread to concat(), so only arrays may be spread here.
 function addThemeAliases(tokens) {
   for (const token of tokens) {
     if (typeof token === 'string') continue
-    const names = [...new Set([token.type].concat(token.alias || []))]
-    const fallbacks = names.flatMap((name) => FALLBACKS[name] || [])
-    const extra = names.flatMap((name) => ALIASES[name] || [])
-    if (fallbacks.length) token.alias = [...fallbacks, ...names, ...extra]
-    else if (extra.length) token.alias = [...names.slice(1), ...extra]
+    const names = [token.type].concat(token.alias || [])
+    // The type outranks its aliases: a caption is also a title.
+    const substitutes = names.slice().reverse().flatMap((name) => SUBSTITUTES[name] || [])
+    if (substitutes.length) token.alias = substitutes.concat(names)
     if (typeof token.content !== 'string') addThemeAliases([].concat(token.content))
   }
 }
