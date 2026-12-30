@@ -4,7 +4,7 @@
 [![npm](https://img.shields.io/npm/v/@markup-carve/docusaurus-carve)](https://www.npmjs.com/package/@markup-carve/docusaurus-carve)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Docusaurus 3 docs plugin for `.crv` pages. It runs on the published Carve 0.2 engine; see [Carve 0.2](docs/guide.md#carve-02). It needs Node.js 20 or newer. It passes routing and metadata to the official docs plugin. Read the [Carve documentation](https://markup-carve.github.io/carve/) for the language syntax.
+Docusaurus 3 docs plugin for `.crv` pages. It runs on the published Carve 0.2 engine; see [Carve 0.2](docs/guide.md#carve-02). It needs Node.js 20.19 or newer. It passes routing and metadata to the official docs plugin. Read the [Carve documentation](https://markup-carve.github.io/carve/) for the language syntax.
 
 ## Install
 

@@ -23,7 +23,10 @@ const SUBSTITUTES = {
   escape: ['constant'],
   id: ['function'],
   error: ['deleted'],
-  bullet: ['punctuation'],
+  // The gruvbox themes list no `punctuation`, and only they list `delimiter`.
+  bullet: ['delimiter', 'punctuation'],
+  list: ['delimiter'],
+  'thematic-break': ['delimiter'],
   'table-boundary': ['comment'],
   'table-header': ['function'],
   'table-alignment': ['constant'],
