@@ -27,7 +27,7 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20.19"
   },
   "scripts": {
     "build": "esbuild src/index.mjs --bundle --platform=node --format=cjs --packages=external --outfile=dist/index.cjs --log-override:empty-import-meta=silent",

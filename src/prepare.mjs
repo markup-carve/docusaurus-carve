@@ -501,12 +501,15 @@ function targetRewriter({ source, file, outputFile, carveFiles }) {
     if (carveFiles.has(resolved)) return local(mirrored(directory, resolved))
     if (!explicit && carveFiles.has(rooted)) return `/${mirrored(source, rooted)}`
     const markdown = /\.mdx?$/i.test(decoded)
+    // A path that leaves the docs and comes back names a directory the mirror does not have.
+    const returns = !path.relative(source, resolved).startsWith(`..${path.sep}`) && path.relative(directory, resolved) !== path.normalize(decoded)
+    const page = resolved.replace(/\.md$/, '.crv')
+    if (returns && page !== resolved && carveFiles.has(page)) return local(mirrored(directory, page))
     // Docusaurus takes other links for a file only with an extension that is not .html; an image is always one.
     if (type !== 'image' && !markdown && (!path.extname(decoded) || decoded.endsWith('.html'))) return target
     if (!isFile(resolved)) return target
     if (!path.relative(source, resolved).startsWith(`..${path.sep}`)) {
-      // A path that leaves the docs and comes back names a directory the mirror does not have.
-      return path.relative(directory, resolved) === path.normalize(decoded) ? target : local(encode(directory, resolved)) + suffix
+      return returns ? local(encode(directory, resolved)) + suffix : target
     }
     return markdown ? target : encode(path.dirname(outputFile), resolved) + suffix
   }
@@ -545,7 +548,6 @@ async function walk(directory) {
   }))).flat()
 }
 
-/** Create a private Markdown mirror consumed by Docusaurus' official docs plugin. */
 /** One line per warning: message, rule, then where, relative to `base` when given. */
 export function formatWarning(warning, base) {
   const rule = warning.rule ? ` [${warning.rule}]` : ''
@@ -554,6 +556,7 @@ export function formatWarning(warning, base) {
   return `${warning.message}${rule}${at ? ` (${at})` : ''}`
 }
 
+/** Create a private Markdown mirror consumed by Docusaurus' official docs plugin. */
 export async function prepareDocs(sourceDir, outputDir, options = {}) {
   const source = path.resolve(sourceDir)
   const output = path.resolve(outputDir)

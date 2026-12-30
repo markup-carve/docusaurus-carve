@@ -532,3 +532,17 @@ test('reads an included file once to place its warnings', async (t) => {
   }
   assert.deepEqual(await count('= A\n\n{{ part.crv }}\n'), { calls: 1, warnings: 20 })
 })
+
+test('a link that leaves the docs directory and comes back finds a Carve page named as .md', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'docusaurus-carve-'))
+  const docs = path.join(root, 'docs')
+  await mkdir(path.join(docs, 'sub'), { recursive: true })
+  await writeFile(path.join(docs, 'b.crv'), '= B\n')
+  await writeFile(path.join(docs, 'sub', 'c.crv'), '= C\n')
+  await writeFile(path.join(docs, 'a.crv'), '[1](../docs/b.md) [2](../docs/b.md#x) [3](../docs/sub/c.md) [4](../docs/b.crv) [5](b.md) [6](../docs/none.md)\n')
+  await writeFile(path.join(docs, 'sub', 'd.crv'), '[7](../../docs/b.md) [8](../b.md)\n')
+  await prepareDocs(docs, path.join(root, 'out'))
+  const targets = async (page) => [...(await readFile(path.join(root, 'out', page), 'utf8')).matchAll(/\]\(([^)]*)\)/g)].map((match) => match[1])
+  assert.deepEqual(await targets('a.md'), ['./b.md', './b.md#x', './sub/c.md', './b.md', 'b.md', '../docs/none.md'])
+  assert.deepEqual(await targets('sub/d.md'), ['../b.md', '../b.md'])
+})

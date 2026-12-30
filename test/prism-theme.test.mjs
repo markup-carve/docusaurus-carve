@@ -84,6 +84,16 @@ test('markup with types no theme lists takes a color the theme does list', () =>
   }
 })
 
+test('list markers and breaks have a color in the gruvbox themes, and in no other theme a new one', () => {
+  for (const [code, text] of [['- one', '- '], ['1. two', '1. '], ['a. two', 'a.'], ['***', '***']]) {
+    for (const theme of ['gruvboxMaterialDark', 'gruvboxMaterialLight']) {
+      const run = runs(code, theme).find((item) => item.text === text)
+      assert.ok(run && !isPlain(run.style, theme), `${theme} leaves ${JSON.stringify(text)} plain`)
+    }
+  }
+  assert.deepEqual(Object.keys(themes).filter((theme) => listed(theme, 'delimiter')), ['gruvboxMaterialDark', 'gruvboxMaterialLight'])
+})
+
 test('a theme that lists a type keeps its own color for it', () => {
   const own = (theme, type) => themes[theme].styles.findLast((entry) => entry.types.includes(type)).style.color
   const color = (theme, code, text) => runs(code, theme).find((item) => item.text === text).style.color
