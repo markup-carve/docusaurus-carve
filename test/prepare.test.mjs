@@ -379,7 +379,7 @@ test('a first heading with an address keeps a clean page title', async () => {
 
 test('the mdx mirror closes hard breaks in table cells', async () => {
   const markdown = await convertCarve('|= A |\n| abc\\ |\n+ def |\n')
-  assert.match(markdown, /\| abc<br \/> def \|/)
+  assert.match(markdown, /\| abc<br \/>def \|/)
   await hostRead(markdown)
 })
 

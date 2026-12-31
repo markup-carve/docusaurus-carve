@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-31
+
+Carve pages reach Docusaurus as written: links, images, options and frontmatter arrive intact, and Carve code samples take their colors from the site's code theme.
+
+### Breaking
+
+- The package requires Node.js 20.19 or later, up from 20.0, because Carve 0.2.4 needs it. Update Node.js before you update the package (#90).
+
+### Fixes
+
+- With the default MDX format, valid pages keep their content and compile. This covers pages that open with `***`, mail addresses and URLs in plain text, line breaks in table cells, and paragraphs that start with `import` or `export` (#76).
+- `carveOptions` that only the HTML renderer has, such as `rawHtml` and `labels`, no longer stop the build. Registered `extensions` reach the writers, and with `htmlBlocks`, `strictLosses` counts only the losses of the written page (#77).
+- A page's own `mdx.format` frontmatter is honored, and quoted frontmatter values such as `title: "2025-01-02"` stay strings (#77, #87).
+- With `htmlBlocks`, a block gets only the footnotes, links and abbreviations it uses, and its links to headings use the ids Docusaurus gives them (#78, #87).
+- Links between `.crv` pages work with a query, a fragment, encoded characters, from the docs root, and when the path leaves the docs directory and comes back. Images and linked files outside the docs directory are found from every page, and edit links open the source file (#79, #87, #90).
+- `exclude` patterns and `!` patterns in `include` may name a page as `.crv`. Such a page was published before; it is now left out. An `include` pattern that names a page only as `.crv` stops the build with a message; write it as `.md` (#80, #87).
+- `docusaurus start` refreshes the pages when any file in the docs directory or an included file outside it changes, and no longer watches its own output (#87).
+- Warnings name the right column in files with a byte order mark or characters such as emoji, and the count of unreported losses no longer includes ones already printed (#87).
+- Headings, bold, italic, captions, terms, inline code and table marks in `carve` and `crv` code samples get a color from the prism-react-renderer theme instead of looking like plain text. So do list markers and breaks in the gruvbox themes (#88, #90).
+
+### Improvements
+
+- Docusaurus Carve is built on Carve 0.2.4 and carve-grammars 0.2.10. A page expands at most 1,000 includes; further ones are reported as `include-budget` (#91).
+- Pages with thousands of warnings build much faster, because each file is read once for its positions (#87).
+- The npm package contains the guide that its README links to (#79).
+
+**Full Changelog**: https://github.com/markup-carve/docusaurus-carve/compare/0.2.2...0.2.3
+
 ## [0.2.2] - 2026-12-19
 
 Docusaurus Carve is built on Carve 0.2.3 and carve-grammars 0.2.9 (#71, #74).
