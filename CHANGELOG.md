@@ -24,6 +24,7 @@ Carve pages reach Docusaurus as written: links, images, options and frontmatter 
 
 ### Improvements
 
+- Docusaurus Carve is built on Carve 0.2.4 and carve-grammars 0.2.10. A page expands at most 1,000 includes; further ones are reported as `include-budget` (#91).
 - Pages with thousands of warnings build much faster, because each file is read once for its positions (#87).
 - The npm package contains the guide that its README links to (#79).
 

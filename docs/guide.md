@@ -102,9 +102,10 @@ comment syntax (`// #region demo` ... `// #endregion`):
 
 Include problems and Markdown export losses are printed during the build, one
 line each, with the rule id and the file, line and column. Include problems
-carry the Carve 0.2 codes `include-not-found`, `include-outside-root` and
-`include-unreadable`. A loss is something
-the generated Markdown no longer says, such as a link whose `javascript:`
+carry the Carve 0.2 codes `include-not-found`, `include-outside-root`,
+`include-unreadable` and `include-budget`; the last one means a page went over
+the limit of 1,000 includes or the size limit for included text. A loss is
+something the generated Markdown no longer says, such as a link whose `javascript:`
 destination was blanked. After the first 100 losses of a page (`maxLosses` in
 `carveOptions`) only the number of further losses is printed. With `htmlBlocks`
 the limit applies to each HTML block and to the remaining Markdown separately.
